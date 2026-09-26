@@ -24,6 +24,18 @@
 
 static const char *TAG = "boot";
 
+// Value == OTA slot index (subtype ota_N -> bs->ota[N]), see partitions.csv.
+typedef enum {
+    BOOT_TARGET_MAIN_APP = 0,
+    BOOT_TARGET_OTA_PART = 1,
+} boot_target_t;
+
+// Placeholder: will later read a real condition (flag, GPIO, RTC memory...).
+static boot_target_t get_boot_target(void)
+{
+    return BOOT_TARGET_OTA_PART;
+}
+
 static int select_partition_number(bootloader_state_t *bs);
 static int selected_boot_partition(const bootloader_state_t *bs);
 
@@ -127,8 +139,11 @@ static int selected_boot_partition(const bootloader_state_t *bs)
             }
         }
 #endif
-        // TODO(remote_bootloader): custom boot partition selection goes here.
-        // e.g. if (<condition>) { boot_index = <required_boot_partition>; }
+        // Custom boot partition selection.
+        // If the selected image fails to load, bootloader_utility_load_boot_image() falls back to the other slot.
+        boot_target_t target = get_boot_target();
+        ESP_LOGI(TAG, "Boot target: %s", target == BOOT_TARGET_OTA_PART ? "ota_part" : "main_app");
+        boot_index = target;
     }
     return boot_index;
 }
