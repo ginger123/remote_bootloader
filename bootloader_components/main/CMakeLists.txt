@@ -1,6 +1,6 @@
 idf_component_register(SRCS "bootloader_start.c"
                     INCLUDE_DIRS "."
-                    REQUIRES bootloader bootloader_support)
+                    REQUIRES bootloader bootloader_support nv_state)
 
 # Use the linker scripts of the actual bootloader
 idf_build_get_property(scripts BOOTLOADER_LINKER_SCRIPT)

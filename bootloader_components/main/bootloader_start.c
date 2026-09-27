@@ -7,6 +7,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include <stdbool.h>
+#include <inttypes.h>
 #include "sdkconfig.h"
 #include "esp_log.h"
 #include "esp_rom_sys.h"
@@ -15,6 +16,7 @@
 #include "bootloader_utility.h"
 #include "bootloader_common.h"
 #include "bootloader_hooks.h"
+#include "nv_state.h"
 
 static const char *TAG = "boot";
 
@@ -24,9 +26,20 @@ typedef enum {
     BOOT_TARGET_OTA_PART = 1,
 } boot_target_t;
 
-// Placeholder: will later read a real condition (flag, GPIO, RTC memory...).
+// Placeholder: will later decide based on the nv_state (and other conditions).
 static boot_target_t get_boot_target(void)
 {
+    const nv_state_t *state;
+    esp_err_t err = nv_state_load(&state);
+    if (err == ESP_OK) {
+        const uint8_t *sha = nv_state_get_sha256(state);
+        ESP_LOGI(TAG, "nv_state: in_update=%d ver=%" PRIu32 " sector=%" PRIu32 "/%" PRIu32 " sha256=%02x%02x%02x%02x...",
+                 nv_state_is_in_update(state), nv_state_get_ver_number(state),
+                 nv_state_get_sector_num(state), nv_state_get_total_sectors(state),
+                 sha[0], sha[1], sha[2], sha[3]);
+    } else {
+        ESP_LOGW(TAG, "nv_state invalid (0x%x)", err);
+    }
     return BOOT_TARGET_OTA_PART;
 }
 
