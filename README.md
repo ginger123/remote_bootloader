@@ -54,7 +54,9 @@ press BOOT twice; use `flash_all` instead.
 All of this is handled by [scripts/flash_slots.py](scripts/flash_slots.py)
 (and [scripts/skip_own_build.py](scripts/skip_own_build.py) for `flash_all`).
 
-Each env has its own sdkconfig (`sdkconfig.main_app`, `sdkconfig.ota_part`).
+Each env has its own sdkconfig (`sdkconfig.main_app`, `sdkconfig.ota_part`),
+generated from [sdkconfig.defaults](sdkconfig.defaults) when missing. Put project
+settings in `sdkconfig.defaults`, then delete the env sdkconfigs to regenerate them.
 There is only one bootloader and partition table on the board, so the sdkconfigs
 must stay identical. `flash_all` refuses to flash if they differ.
 
@@ -64,8 +66,8 @@ must stay identical. `flash_all` refuses to flash if they differ.
 is a modified copy of ESP-IDF's stock second-stage bootloader entry point:
 
 - **Source:** `components/bootloader/subproject/main/bootloader_start.c`
-- **ESP-IDF version:** **v4.4.7**
-  ([upstream file](https://github.com/espressif/esp-idf/blob/v4.4.7/components/bootloader/subproject/main/bootloader_start.c))
+- **ESP-IDF version:** **v5.5.3**
+  ([upstream file](https://github.com/espressif/esp-idf/blob/v5.5.3/components/bootloader/subproject/main/bootloader_start.c))
 
 Putting it in `bootloader_components/main` replaces the stock bootloader `main`
 component. The file calls internal bootloader APIs (`bootloader_utility`,
@@ -81,14 +83,15 @@ anyone noticing:
 
 | Package                         | Pinned version     | Provides              |
 |---------------------------------|--------------------|-----------------------|
-| `espressif32` (platform)        | `6.12.0`           |                       |
-| `framework-espidf`              | `3.40407.240606`   | ESP-IDF v4.4.7        |
-| `framework-arduinoespressif32`  | `3.20017.241212`   | Arduino-ESP32 v2.0.17 |
+| `espressif32` (platform)        | `6.13.0`           |                       |
+| `framework-espidf`              | `3.50503.0`        | ESP-IDF v5.5.3        |
+
+The project uses pure ESP-IDF (no Arduino).
 
 Do not change these versions on their own. To move to another IDF version:
 
 1. Diff the new IDF's `components/bootloader/subproject/main/bootloader_start.c`
-   against the v4.4.7 original.
+   against the v5.5.3 original.
 2. Apply those upstream changes to our copy, keeping our modifications.
 3. Update the version in the file's header comment, in this README and in
    `platformio.ini`.

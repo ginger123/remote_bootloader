@@ -1,13 +1,12 @@
-#include <Arduino.h>
+#include <stdio.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 extern "C" void app_main(void)
 {
-	initArduino();
-	Serial.begin(115200);
-
 	unsigned long counter = 0;
 	while (true) {
-		Serial.printf("[OTA_PART] Counter: %lu\r\n", counter++);
-		delay(1000);
+		printf("[OTA_PART] Counter: %lu\r\n", counter++);
+		vTaskDelay(pdMS_TO_TICKS(1000));
 	}
 }

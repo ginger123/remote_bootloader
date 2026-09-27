@@ -1,0 +1,3 @@
+# Applied when an sdkconfig.<env> is generated. Delete that file to regenerate it.
+# RadioLib's ESP-IDF HAL requires a 1 kHz tick for accurate delays.
+CONFIG_FREERTOS_HZ=1000
