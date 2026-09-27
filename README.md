@@ -1,5 +1,63 @@
 # remote_bootloader
 
+## Layout: bootloader + two app slots
+
+The bootloader is kept minimal. It only decides which of two programs to boot:
+
+| Partition    | Type / subtype | Offset     | Size   | Purpose                                  |
+|--------------|----------------|------------|--------|------------------------------------------|
+| `nvs`        | data / nvs     | `0x9000`   | 20K    | NVS (used by main_app)                   |
+| `otadata`    | data / ota     | `0xe000`   | 8K     | OTA selection data                       |
+| `ota_part`   | app / ota_1    | `0x10000`  | 1920K  | OTA / recovery program (`src/ota_part/`) |
+| `nvs_ota`    | data / nvs     | `0x1f0000` | 20K    | Separate NVS for ota_part                |
+| `log_append` | data / `0x40`  | `0x1f5000` | 4K     | Reserved for future writes (temp name)   |
+| `main_app`   | app / ota_0    | `0x200000` | 2M     | Main program (`src/main_app/`)           |
+
+`main_app` is the last partition, so a growing main image can't overwrite
+anything. See [partitions.csv](partitions.csv).
+
+The bootloader chooses the slot in `selected_boot_partition()` in
+[bootloader_start.c](bootloader_components/main/bootloader_start.c).
+`get_boot_target()` is currently a placeholder that returns a constant. 
+
+### Building and flashing
+
+#### TL;DR
+
+use `flash_all` for the entire board.
+use `ota_part`/`main_app` to flash only that partition (and all other partitions
+such as the bootloader).
+
+`ota_part` and `main_app` are the targets(envs) for the OTA partition
+and the normal app, respectively. Each one builds its
+program for the partition named by `board_build.app_partition_name` in
+[platformio.ini](platformio.ini). The slot's offset and size limit come from
+[partitions.csv](partitions.csv). A third env, `flash_all`, handles the whole
+board:
+
+```sh
+pio run                              # build both apps
+pio run -e flash_all -t upload       # build both apps and flash the whole board
+pio run -e ota_part -t upload        # flash only ota_part's slot (same for main_app)
+```
+
+`flash_all` has no program of its own. Building it builds every env listed in
+`custom_flash_envs`. Uploading it flashes **everything in one esptool call**.
+This is useful for devices where you physically have to press a button
+to enter boot mode and saves hassle.
+
+A per-app upload writes the bootloader, partition table and otadata, plus that
+env's own slot only. Use it while iterating on one app. A plain
+`pio run -t upload` runs both per-app uploads one after the other, so you would
+press BOOT twice; use `flash_all` instead.
+
+All of this is handled by [scripts/flash_slots.py](scripts/flash_slots.py)
+(and [scripts/skip_own_build.py](scripts/skip_own_build.py) for `flash_all`).
+
+Each env has its own sdkconfig (`sdkconfig.main_app`, `sdkconfig.ota_part`).
+There is only one bootloader and partition table on the board, so the sdkconfigs
+must stay identical. `flash_all` refuses to flash if they differ.
+
 ## Custom bootloader and ESP-IDF version
 
 [bootloader_components/main/bootloader_start.c](bootloader_components/main/bootloader_start.c)

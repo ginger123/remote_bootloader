@@ -7,7 +7,7 @@ extern "C" void app_main(void)
 
 	unsigned long counter = 0;
 	while (true) {
-		Serial.printf("Counter: %lu\r\n", counter++);
+		Serial.printf("[OTA_PART] Counter: %lu\r\n", counter++);
 		delay(1000);
 	}
 }
