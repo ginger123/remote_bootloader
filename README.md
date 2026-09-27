@@ -6,15 +6,20 @@ The bootloader is kept minimal. It only decides which of two programs to boot:
 
 | Partition    | Type / subtype | Offset     | Size   | Purpose                                  |
 |--------------|----------------|------------|--------|------------------------------------------|
-| `nvs`        | data / nvs     | `0x9000`   | 20K    | NVS (used by main_app)                   |
 | `otadata`    | data / ota     | `0xe000`   | 8K     | OTA selection data                       |
 | `ota_part`   | app / ota_1    | `0x10000`  | 1920K  | OTA / recovery program (`src/ota_part/`) |
 | `nvs_ota`    | data / nvs     | `0x1f0000` | 20K    | Separate NVS for ota_part                |
 | `log_append` | data / `0x40`  | `0x1f5000` | 4K     | Reserved for future writes (temp name)   |
+| `nvs`        | data / nvs     | `0x1f6000` | 20K    | NVS (used by main_app)                   |
 | `main_app`   | app / ota_0    | `0x200000` | 2M     | Main program (`src/main_app/`)           |
 
 `main_app` is the last partition, so a growing main image can't overwrite
 anything. See [partitions.csv](partitions.csv).
+
+The partition table is at `0xD000` (`CONFIG_PARTITION_TABLE_OFFSET`), not the
+default `0x8000`, so the custom bootloader has 48K (`0x1000`-`0xCFFF`). Nothing
+may be placed below `0xE000`. PlatformIO doesn't run ESP-IDF's bootloader size
+check, so after bootloader changes make sure `bootloader.bin` stays under `0xC000`.
 
 The bootloader chooses the slot in `selected_boot_partition()` in
 [bootloader_start.c](bootloader_components/main/bootloader_start.c).
