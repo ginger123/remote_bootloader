@@ -6,5 +6,14 @@ endif()
 
 FILE(GLOB_RECURSE app_sources ${CMAKE_CURRENT_LIST_DIR}/${APP_ROLE}/*.*)
 
+set(app_include_dirs ${APP_ROLE})
+set(app_requires "")
+if(APP_ROLE STREQUAL "ota_part")
+    # NvState writes nvs_ota; its key format is shared with the bootloader's nv_state component.
+    list(APPEND app_include_dirs ${CMAKE_CURRENT_LIST_DIR}/../bootloader_components/nv_state/include)
+    list(APPEND app_requires nvs_flash)
+endif()
+
 idf_component_register(SRCS ${app_sources}
-                       INCLUDE_DIRS ${APP_ROLE})
+                       INCLUDE_DIRS ${app_include_dirs}
+                       REQUIRES ${app_requires})

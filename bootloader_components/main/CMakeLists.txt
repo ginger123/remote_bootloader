@@ -1,10 +1,9 @@
 idf_component_register(SRCS "bootloader_start.c"
                     INCLUDE_DIRS "."
-                    REQUIRES bootloader bootloader_support)
+                    REQUIRES bootloader bootloader_support nv_state)
 
-idf_build_get_property(target IDF_TARGET)
-# Use the linker script files from the actual bootloader
-set(scripts "${IDF_PATH}/components/bootloader/subproject/main/ld/${target}/bootloader.ld"
-            "${IDF_PATH}/components/bootloader/subproject/main/ld/${target}/bootloader.rom.ld")
-
+# Use the linker scripts of the actual bootloader
+idf_build_get_property(scripts BOOTLOADER_LINKER_SCRIPT)
 target_linker_script(${COMPONENT_LIB} INTERFACE "${scripts}")
+
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-u bootloader_hooks_include")
