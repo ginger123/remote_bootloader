@@ -65,6 +65,26 @@ settings in `sdkconfig.defaults`, then delete the env sdkconfigs to regenerate t
 There is only one bootloader and partition table on the board, so the sdkconfigs
 must stay identical. `flash_all` refuses to flash if they differ.
 
+### Backend device (`env:backend`)
+
+`backend` is the program for a **second board** that serves ota_part over LoRa.
+It lives in `src/backend/` and is separate from everything above:
+
+- It uses the **stock** ESP-IDF bootloader. PlatformIO builds the bootloader
+  subproject directly, so `BOOTLOADER_IGNORE_EXTRA_COMPONENT` can't be used.
+  Instead, [bootloader_components/main/CMakeLists.txt](bootloader_components/main/CMakeLists.txt)
+  builds IDF's own `bootloader_start.c` when the sdkconfig is `sdkconfig.backend`.
+- It uses its own partition table, [partitions_backend.csv](partitions_backend.csv)
+  (one factory app).
+- It isn't in `default_envs` or `flash_all`. Build and flash it explicitly:
+
+```sh
+pio run -e backend -t upload --upload-port COMx
+```
+
+With both boards connected, pass the port (or set `upload_port` / `monitor_port`
+in the env) so you don't flash the wrong board.
+
 ## Custom bootloader and ESP-IDF version
 
 [bootloader_components/main/bootloader_start.c](bootloader_components/main/bootloader_start.c)
