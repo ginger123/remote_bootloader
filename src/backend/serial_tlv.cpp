@@ -111,7 +111,7 @@ bool SerialTlv::rx_byte(uint8_t byte, serial_tlv_frame_t *out)
         if (sizeof(rx_hdr_) == rx_count_) {
             rx_count_ = 0;
             if (rx_hdr_.len > SERIAL_TLV_RX_MAX_VALUE) {
-                ESP_LOGW(TAG, "dropping frame type 0x%02x: len %u too long", rx_hdr_.type, (unsigned)rx_hdr_.len);
+                // ESP_LOGW(TAG, "dropping frame type 0x%02x: len %u too long", rx_hdr_.type, (unsigned)rx_hdr_.len);
                 rx_reset();
             } else {
                 rx_state_ = (0 == rx_hdr_.len) ? RxState::CRC : RxState::VALUE;
@@ -139,7 +139,7 @@ bool SerialTlv::rx_byte(uint8_t byte, serial_tlv_frame_t *out)
                 out->value = rx_value_;
                 return true;
             }
-            ESP_LOGW(TAG, "dropping frame type 0x%02x: bad CRC", rx_hdr_.type);
+            // ESP_LOGW(TAG, "dropping frame type 0x%02x: bad CRC", rx_hdr_.type);
         }
         break;
     }
