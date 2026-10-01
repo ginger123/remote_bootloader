@@ -1,0 +1,77 @@
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+#include "esp_err.h"
+#include <RadioLib.h>
+#include "esp_idf_hal.hpp"
+
+// SX1262 wiring, the same on the ota_part and backend boards.
+#define LORA_LINK_SPI_HOST  SPI3_HOST  // VSPI, the Arduino default SPI bus
+#define LORA_LINK_PIN_SCK   18
+#define LORA_LINK_PIN_MISO  19
+#define LORA_LINK_PIN_MOSI  23
+#define LORA_LINK_PIN_CS    5
+#define LORA_LINK_PIN_DIO1  33
+#define LORA_LINK_PIN_RST   14
+#define LORA_LINK_PIN_BUSY  32
+#define LORA_LINK_SPI_HZ    (2000000) //2Mhz
+
+// Israel's licensed ISM band for LoRa is 917-920 MHz. Other modem settings are RadioLib's
+// defaults (BW 125 kHz, SF9, CR 4/7, private sync word, 10 dBm); both sides must match.
+#define LORA_LINK_FREQ_MHZ  917.5f
+
+// Largest LoRa payload the SX1262 supports.
+#define LORA_LINK_MAX_PAYLOAD (255)
+
+/**
+ * Half-duplex LoRa link over an SX1262.
+ *
+ * The radio sits in receive mode whenever it isn't transmitting. Only one instance may
+ * exist: the DIO1 interrupt callback that RadioLib takes has no argument, so it signals
+ * a file-static semaphore.
+ *
+ * TODO: keep this API, but add an RX task owned by LoraLink (created in init()). The task
+ * blocks on DIO1, reads each packet out of the radio right away, and pushes it onto a
+ * static FreeRTOS queue; receive() then just pops from that queue. Today a packet that
+ * arrives before receive() reads the previous one overwrites it in the radio's buffer and
+ * is lost silently. send() must coordinate with the task (e.g. a mutex) since both use the
+ * radio.
+ */
+class LoraLink {
+public:
+    LoraLink();
+
+    LoraLink(const LoraLink &) = delete;
+    LoraLink &operator=(const LoraLink &) = delete;
+
+    /** Initialize SPI and the radio, then start receiving. */
+    esp_err_t init();
+
+    /** Transmit one packet (blocks until sent), then go back to receiving. */
+    esp_err_t send(const uint8_t *data, size_t len);
+
+    /**
+     * Wait up to timeout_ms for a packet and copy it into buf.
+     *
+     * @return ESP_ERR_TIMEOUT if nothing arrived, ESP_ERR_INVALID_SIZE if the packet is
+     *         larger than cap (it is dropped), ESP_FAIL on a radio/CRC error.
+     */
+    esp_err_t receive(uint8_t *buf, size_t cap, size_t *out_len, uint32_t timeout_ms);
+
+    /** RSSI (dBm) of the last received packet. */
+    float last_rssi() const { return last_rssi_; }
+
+    /** SNR (dB) of the last received packet. */
+    float last_snr() const { return last_snr_; }
+
+private:
+    esp_err_t start_receive();
+
+    EspIdfHal hal_;
+    Module module_;
+    SX1262 radio_;
+    bool initialized_ = false;
+    float last_rssi_ = 0.0f;
+    float last_snr_ = 0.0f;
+};

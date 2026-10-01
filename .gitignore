@@ -13,8 +13,16 @@ dependencies.lock
 build/
 scripts/__pycache__/*
 
+# Python (server/)
+.venv/
+__pycache__/
+
 # OS / editor clutter
 .DS_Store
 Thumbs.db
 *.swp
+
+# stuff I don't want commited
 summary.md
+CLAUDE.md
+docs/*

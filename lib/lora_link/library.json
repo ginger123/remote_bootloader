@@ -1,0 +1,10 @@
+{
+    "name": "lora_link",
+    "version": "0.1.0",
+    "description": "LoRa (SX1262) link between ota_part and backend, over RadioLib with an ESP-IDF HAL",
+    "frameworks": "espidf",
+    "platforms": "espressif32",
+    "dependencies": {
+        "jgromes/RadioLib": "^7.7.1"
+    }
+}

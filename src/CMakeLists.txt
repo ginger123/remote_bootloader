@@ -12,6 +12,9 @@ if(APP_ROLE STREQUAL "ota_part")
     # NvState writes nvs_ota; its key format is shared with the bootloader's nv_state component.
     list(APPEND app_include_dirs ${CMAKE_CURRENT_LIST_DIR}/../bootloader_components/nv_state/include)
     list(APPEND app_requires nvs_flash)
+elseif(APP_ROLE STREQUAL "backend")
+    # SerialTlv talks to the host over the console UART.
+    list(APPEND app_requires esp_driver_uart)
 endif()
 
 idf_component_register(SRCS ${app_sources}

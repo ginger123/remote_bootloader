@@ -65,6 +65,79 @@ settings in `sdkconfig.defaults`, then delete the env sdkconfigs to regenerate t
 There is only one bootloader and partition table on the board, so the sdkconfigs
 must stay identical. `flash_all` refuses to flash if they differ.
 
+### Backend device (`env:backend`)
+
+`backend` is the program for a **second board** that serves ota_part over LoRa.
+It lives in `src/backend/` and is separate from everything above:
+
+- It uses the **stock** ESP-IDF bootloader. PlatformIO builds the bootloader
+  subproject directly, so `BOOTLOADER_IGNORE_EXTRA_COMPONENT` can't be used.
+  Instead, [bootloader_components/main/CMakeLists.txt](bootloader_components/main/CMakeLists.txt)
+  builds IDF's own `bootloader_start.c` when the sdkconfig is `sdkconfig.backend`.
+- It uses its own partition table, [partitions_backend.csv](partitions_backend.csv)
+  (one factory app).
+- It isn't in `default_envs` or `flash_all`. Build and flash it explicitly:
+
+```sh
+pio run -e backend -t upload --upload-port COMx
+```
+
+With both boards connected, pass the port (or set `upload_port` / `monitor_port`
+in the env) so you don't flash the wrong board.
+
+### LoRa link (`lib/lora_link`)
+
+`LoraLink` ([lib/lora_link/include/lora_link.hpp](lib/lora_link/include/lora_link.hpp))
+sends and receives LoRa packets between ota_part and backend. It uses RadioLib
+(`lib_deps` of those two envs only; `main_app` has `lib_ignore = lora_link`)
+through a small HAL on ESP-IDF drivers (`EspIdfHal`).
+
+- SX1262 on VSPI: SCK 18, MISO 19, MOSI 23, CS 5, DIO1 33, RST 14, BUSY 32 (both boards).
+- 917.5 MHz, RadioLib defaults otherwise (BW 125 kHz, SF9, CR 4/7, 10 dBm).
+- One instance only (the DIO1 callback has no argument).
+
+Current test: ota_part sends `PING <n>` every 2 s and waits for `PONG <n>`.
+The pong is sent by the Python script behind the backend board (next section).
+Expected logs:
+
+- ota_part: `TX PING n ok`, `RX "PONG n" rssi=...`, `sent=... pong=... missed=...`
+- Python: `RX "PING n" rssi=...`, `TX PONG n ok`
+
+### Backend serial bridge and Python host (`server/`)
+
+The backend board has no logic of its own: it is a bridge between its USB serial
+port and `LoraLink`. The logic is in Python, in [server/](server/README.md).
+
+Both sides exchange TLV frames at 115200 baud (little-endian):
+
+| Field   | Size | Notes                                             |
+|---------|------|---------------------------------------------------|
+| SOF     | 2    | `0xA5 0x5A`                                       |
+| type    | 1    |                                                   |
+| len     | 2    | length of value                                   |
+| value   | len  |                                                   |
+| crc32   | 4    | zlib CRC-32 over type, len and value              |
+
+| Type                  | Direction   | Value                                              |
+|-----------------------|-------------|----------------------------------------------------|
+| `0x01 LORA_TX`        | host -> dev | LoRa payload, 1..255 bytes                         |
+| `0x02 LORA_TX_RESULT` | dev -> host | `int32` esp_err_t of that transmit                 |
+| `0x03 LORA_RX`        | dev -> host | `int16` RSSI x10, `int16` SNR x10, LoRa payload    |
+| `0x10 LOG`            | dev -> host | `ESP_LOGx` text                                    |
+| `0x11 READY`          | dev -> host | `uint8` protocol version, sent once after boot     |
+
+The board has a single UART, so `ESP_LOGx` output is sent as `LOG` frames
+(`esp_log_set_vprintf`). Bytes outside a frame (boot ROM and bootloader output,
+panics) are shown by the host as raw text. Unknown types are skipped on both
+sides, so new commands can be added without breaking the other side.
+
+The format is defined twice and must be kept in sync:
+[src/backend/serial_tlv_proto.h](src/backend/serial_tlv_proto.h) and
+[server/lora_backend/protocol.py](server/lora_backend/protocol.py).
+
+`pio device monitor` on the backend shows binary frames; use the Python script
+to see its logs.
+
 ## Custom bootloader and ESP-IDF version
 
 [bootloader_components/main/bootloader_start.c](bootloader_components/main/bootloader_start.c)
