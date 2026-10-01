@@ -1,65 +1,103 @@
+#include <math.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <string.h>
-#include <inttypes.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
 #include "lora_link.hpp"
+#include "serial_tlv.hpp"
 
 static const char *TAG = "backend";
 
-// LoRa pong test: answer each "PING <n>" from ota_part with "PONG <n>".
-#define LORA_RX_WAIT_MS 5000
-#define LORA_MSG_MAX    32
-#define LORA_PING_PREFIX "PING "
+// Serial <-> LoRa bridge: the host (server/lora_backend) decides what to send and what to do
+// with received packets; this board only moves them between the UART and the radio.
 
-// Checks both directions from this side: backend RX of the ping, then backend TX of the pong.
-static void lora_pong_loop(LoraLink &link)
+// How long each loop iteration waits on the radio before it looks at the UART again.
+#define BRIDGE_LORA_RX_WAIT_MS 20
+#define BRIDGE_X10             10.0f // RSSI/SNR are sent in tenths
+
+static void forward_lora_rx(LoraLink &link, SerialTlv &serial)
 {
-    uint8_t buf[LORA_MSG_MAX];
-    uint32_t pongs = 0;
+    static uint8_t msg[sizeof(serial_tlv_lora_rx_hdr_t) + LORA_LINK_MAX_PAYLOAD];
+    size_t len = 0;
+    esp_err_t err = link.receive(msg + sizeof(serial_tlv_lora_rx_hdr_t), LORA_LINK_MAX_PAYLOAD, &len,
+                                 BRIDGE_LORA_RX_WAIT_MS);
+    if (ESP_ERR_TIMEOUT == err) {
+        return;
+    }
+    if (ESP_OK != err) {
+        ESP_LOGW(TAG, "LoRa RX error: %s", esp_err_to_name(err));
+        return;
+    }
+
+    const serial_tlv_lora_rx_hdr_t hdr = {
+        .rssi_x10 = (int16_t)lroundf(link.last_rssi() * BRIDGE_X10),
+        .snr_x10 = (int16_t)lroundf(link.last_snr() * BRIDGE_X10),
+    };
+    memcpy(msg, &hdr, sizeof(hdr));
+    err = serial.send(SERIAL_TLV_TYPE_LORA_RX, msg, sizeof(hdr) + len);
+    if (ESP_OK != err) {
+        ESP_LOGE(TAG, "forwarding LoRa RX failed: %s", esp_err_to_name(err));
+    }
+}
+
+static void handle_host_frame(LoraLink &link, SerialTlv &serial, const serial_tlv_frame_t &frame)
+{
+    switch (frame.type) {
+    case SERIAL_TLV_TYPE_LORA_TX: {
+        const serial_tlv_lora_tx_result_t result = {.err = link.send(frame.value, frame.len)};
+        if (ESP_OK != result.err) {
+            ESP_LOGE(TAG, "LoRa TX of %u bytes failed: %s", (unsigned)frame.len, esp_err_to_name(result.err));
+        }
+        esp_err_t err = serial.send(SERIAL_TLV_TYPE_LORA_TX_RESULT, &result, sizeof(result));
+        if (ESP_OK != err) {
+            ESP_LOGE(TAG, "sending TX result failed: %s", esp_err_to_name(err));
+        }
+        break;
+    }
+    default:
+        // Probably a newer host; skip so both sides can be upgraded separately.
+        ESP_LOGW(TAG, "unknown frame type 0x%02x (%u bytes) ignored", frame.type, (unsigned)frame.len);
+        break;
+    }
+}
+
+// One task serves both directions because LoraLink is not thread-safe.
+static void bridge_loop(LoraLink &link, SerialTlv &serial)
+{
+    serial_tlv_frame_t frame;
 
     while (true) {
-        size_t len = 0;
-        esp_err_t err = link.receive(buf, sizeof(buf) - 1, &len, LORA_RX_WAIT_MS);
-        if (ESP_ERR_TIMEOUT == err) {
-            ESP_LOGI(TAG, "waiting for PING...");
-            continue;
-        }
-        if (ESP_OK != err) {
-            ESP_LOGW(TAG, "RX error: %s", esp_err_to_name(err));
-            continue;
-        }
-        buf[len] = '\0';
-        const char *msg = reinterpret_cast<const char *>(buf);
-        ESP_LOGI(TAG, "RX \"%s\" rssi=%.1f dBm snr=%.1f dB", msg, link.last_rssi(), link.last_snr());
-
-        uint32_t seq = 0;
-        if (0 != strncmp(msg, LORA_PING_PREFIX, strlen(LORA_PING_PREFIX))
-            || 1 != sscanf(msg + strlen(LORA_PING_PREFIX), "%" SCNu32, &seq)) {
-            ESP_LOGW(TAG, "not a PING, ignored");
-            continue;
-        }
-
-        int reply_len = snprintf(reinterpret_cast<char *>(buf), sizeof(buf), "PONG %" PRIu32, seq);
-        err = link.send(buf, reply_len);
-        if (ESP_OK == err) {
-            pongs++;
-            ESP_LOGI(TAG, "TX PONG %" PRIu32 " ok (total %" PRIu32 ")", seq, pongs);
-        } else {
-            ESP_LOGE(TAG, "TX PONG %" PRIu32 " failed: %s", seq, esp_err_to_name(err));
+        forward_lora_rx(link, serial);
+        while (serial.poll(&frame)) {
+            handle_host_frame(link, serial, frame);
         }
     }
 }
 
 extern "C" void app_main(void)
 {
+    static SerialTlv serial;
+    esp_err_t err = serial.init();
+    if (ESP_OK == err) {
+        err = serial.redirect_logs();
+    }
+    if (ESP_OK != err) {
+        ESP_LOGE(TAG, "serial init failed: %s", esp_err_to_name(err));
+        return;
+    }
+
     static LoraLink link;
-    esp_err_t err = link.init();
+    err = link.init();
     if (ESP_OK != err) {
         ESP_LOGE(TAG, "LoRa init failed: %s", esp_err_to_name(err));
         return;
     }
-    lora_pong_loop(link);
+
+    const serial_tlv_ready_t ready = {.protocol_version = SERIAL_TLV_PROTOCOL_VERSION};
+    err = serial.send(SERIAL_TLV_TYPE_READY, &ready, sizeof(ready));
+    if (ESP_OK != err) {
+        ESP_LOGE(TAG, "sending READY failed: %s", esp_err_to_name(err));
+    }
+    bridge_loop(link, serial);
 }

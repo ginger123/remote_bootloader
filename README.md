@@ -96,11 +96,47 @@ through a small HAL on ESP-IDF drivers (`EspIdfHal`).
 - 917.5 MHz, RadioLib defaults otherwise (BW 125 kHz, SF9, CR 4/7, 10 dBm).
 - One instance only (the DIO1 callback has no argument).
 
-Current test: ota_part sends `PING <n>` every 2 s and waits for `PONG <n>`;
-backend answers each ping. Expected logs:
+Current test: ota_part sends `PING <n>` every 2 s and waits for `PONG <n>`.
+The pong is sent by the Python script behind the backend board (next section).
+Expected logs:
 
 - ota_part: `TX PING n ok`, `RX "PONG n" rssi=...`, `sent=... pong=... missed=...`
-- backend: `RX "PING n" rssi=...`, `TX PONG n ok`
+- Python: `RX "PING n" rssi=...`, `TX PONG n ok`
+
+### Backend serial bridge and Python host (`server/`)
+
+The backend board has no logic of its own: it is a bridge between its USB serial
+port and `LoraLink`. The logic is in Python, in [server/](server/README.md).
+
+Both sides exchange TLV frames at 115200 baud (little-endian):
+
+| Field   | Size | Notes                                             |
+|---------|------|---------------------------------------------------|
+| SOF     | 2    | `0xA5 0x5A`                                       |
+| type    | 1    |                                                   |
+| len     | 2    | length of value                                   |
+| value   | len  |                                                   |
+| crc32   | 4    | zlib CRC-32 over type, len and value              |
+
+| Type                  | Direction   | Value                                              |
+|-----------------------|-------------|----------------------------------------------------|
+| `0x01 LORA_TX`        | host -> dev | LoRa payload, 1..255 bytes                         |
+| `0x02 LORA_TX_RESULT` | dev -> host | `int32` esp_err_t of that transmit                 |
+| `0x03 LORA_RX`        | dev -> host | `int16` RSSI x10, `int16` SNR x10, LoRa payload    |
+| `0x10 LOG`            | dev -> host | `ESP_LOGx` text                                    |
+| `0x11 READY`          | dev -> host | `uint8` protocol version, sent once after boot     |
+
+The board has a single UART, so `ESP_LOGx` output is sent as `LOG` frames
+(`esp_log_set_vprintf`). Bytes outside a frame (boot ROM and bootloader output,
+panics) are shown by the host as raw text. Unknown types are skipped on both
+sides, so new commands can be added without breaking the other side.
+
+The format is defined twice and must be kept in sync:
+[src/backend/serial_tlv_proto.h](src/backend/serial_tlv_proto.h) and
+[server/lora_backend/protocol.py](server/lora_backend/protocol.py).
+
+`pio device monitor` on the backend shows binary frames; use the Python script
+to see its logs.
 
 ## Custom bootloader and ESP-IDF version
 
