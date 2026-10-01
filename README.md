@@ -85,6 +85,23 @@ pio run -e backend -t upload --upload-port COMx
 With both boards connected, pass the port (or set `upload_port` / `monitor_port`
 in the env) so you don't flash the wrong board.
 
+### LoRa link (`lib/lora_link`)
+
+`LoraLink` ([lib/lora_link/include/lora_link.hpp](lib/lora_link/include/lora_link.hpp))
+sends and receives LoRa packets between ota_part and backend. It uses RadioLib
+(`lib_deps` of those two envs only; `main_app` has `lib_ignore = lora_link`)
+through a small HAL on ESP-IDF drivers (`EspIdfHal`).
+
+- SX1262 on VSPI: SCK 18, MISO 19, MOSI 23, CS 5, DIO1 33, RST 14, BUSY 32 (both boards).
+- 917.5 MHz, RadioLib defaults otherwise (BW 125 kHz, SF9, CR 4/7, 10 dBm).
+- One instance only (the DIO1 callback has no argument).
+
+Current test: ota_part sends `PING <n>` every 2 s and waits for `PONG <n>`;
+backend answers each ping. Expected logs:
+
+- ota_part: `TX PING n ok`, `RX "PONG n" rssi=...`, `sent=... pong=... missed=...`
+- backend: `RX "PING n" rssi=...`, `TX PONG n ok`
+
 ## Custom bootloader and ESP-IDF version
 
 [bootloader_components/main/bootloader_start.c](bootloader_components/main/bootloader_start.c)

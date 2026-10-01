@@ -17,5 +17,8 @@ scripts/__pycache__/*
 .DS_Store
 Thumbs.db
 *.swp
+
+# stuff I don't want commited
 summary.md
 CLAUDE.md
+docs/*
