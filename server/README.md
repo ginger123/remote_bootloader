@@ -42,6 +42,7 @@ python -m unittest
 | File | Purpose |
 |---|---|
 | `lora_backend/protocol.py` | TLV frame encode/decode. No I/O. Mirror of `src/backend/serial_tlv_proto.h` |
+| `lora_backend/ota_protocol.py` | OTA packet encode/decode. No I/O. Mirror of `lib/ota_proto/include/ota_proto.h`, see `docs/ota_protocol.md` |
 | `lora_backend/device.py` | `BackendDevice`: serial port, reader thread, `send_lora()` / `recv_lora()` |
 | `lora_backend/ping_pong.py` | The pong test |
-| `tests/` | Unit tests of the protocol (no hardware) |
+| `tests/` | Unit tests of both protocols (no hardware) |

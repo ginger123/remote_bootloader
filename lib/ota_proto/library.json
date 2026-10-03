@@ -1,0 +1,7 @@
+{
+    "name": "ota_proto",
+    "version": "0.1.0",
+    "description": "Wire format of the OTA protocol between ota_part and the backend (header only)",
+    "frameworks": "espidf",
+    "platforms": "espressif32"
+}

@@ -6,6 +6,7 @@
 #include "esp_log.h"
 #include "nv_state.hpp"
 #include "lora_link.hpp"
+#include "ota_proto.h"
 
 static const char *TAG = "ota_part";
 
