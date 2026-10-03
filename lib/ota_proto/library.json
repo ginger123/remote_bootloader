@@ -1,7 +1,10 @@
 {
     "name": "ota_proto",
-    "version": "0.1.0",
-    "description": "Wire format of the OTA protocol between ota_part and the backend (header only)",
+    "version": "0.2.0",
+    "description": "OTA protocol between ota_part and the backend: wire format (ota_proto.h) and the front unit's encode/decode over LoraLink (ota_link.hpp)",
     "frameworks": "espidf",
-    "platforms": "espressif32"
+    "platforms": "espressif32",
+    "dependencies": {
+        "lora_link": "*"
+    }
 }

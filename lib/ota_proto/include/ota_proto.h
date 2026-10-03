@@ -42,7 +42,7 @@ typedef enum {
     OTA_PROTO_TYPE_SECTOR_HASH_RESP     = 0x07, // back -> front: ota_proto_sector_hash_resp_t
     OTA_PROTO_TYPE_UPDATE_COMPLETE      = 0x08, // front -> back: ota_proto_update_complete_t
     OTA_PROTO_TYPE_UPDATE_COMPLETE_ACK  = 0x09, // back -> front: ota_proto_update_complete_t
-    OTA_PROTO_TYPE_ABORT                = 0x0A, // back -> front: ota_proto_abort_t
+    OTA_PROTO_TYPE_ABORT                = 0x0A, // back -> front: ota_proto_abort_t, possibly unsolicited
 } ota_proto_type_t;
 
 // Status of UPDATE_COMPLETE and UPDATE_COMPLETE_ACK. The list is not final.
@@ -96,6 +96,17 @@ static_assert(8 == sizeof(ota_proto_block_range_t), "ota_proto_block_range_t is 
 static_assert(61 == OTA_PROTO_SINGLE_LIST_MAX_ENTRIES, "mirrored in ota_protocol.py");
 static_assert(30 == OTA_PROTO_RANGE_LIST_MAX_ENTRIES, "mirrored in ota_protocol.py");
 
+// The DATA_*_LIST_REQ packets at their largest; only the entries in use are sent.
+typedef struct __attribute__((packed)) {
+    ota_proto_data_req_t req;
+    uint32_t block_num[OTA_PROTO_SINGLE_LIST_MAX_ENTRIES];
+} ota_proto_data_single_list_req_t;
+
+typedef struct __attribute__((packed)) {
+    ota_proto_data_req_t req;
+    ota_proto_block_range_t range[OTA_PROTO_RANGE_LIST_MAX_ENTRIES];
+} ota_proto_data_range_list_req_t;
+
 typedef struct __attribute__((packed)) {
     ota_proto_hdr_t hdr;
     uint32_t ver;
@@ -131,13 +142,33 @@ typedef struct __attribute__((packed)) {
 } ota_proto_update_complete_t;
 static_assert(9 == sizeof(ota_proto_update_complete_t), "ota_proto_update_complete_t is part of the wire format");
 
-// The backend's answer to a request it will not serve. The front unit reboots and starts over
-// with a VERSION_REQ.
+// The backend will not serve the request and the frontend should stop further requests for this version.
+// It should be sent as the answer to a data request,
+// but it may also arrive unsolicited, so the front unit expects it whenever it waits for a packet.
+// The front unit reboots and starts over with a VERSION_REQ.
 typedef struct __attribute__((packed)) {
     ota_proto_hdr_t hdr;
     uint32_t ver; // the version whose update is aborted
 } ota_proto_abort_t;
 static_assert(8 == sizeof(ota_proto_abort_t), "ota_proto_abort_t is part of the wire format");
+
+// Any packet. Receive into raw, check it, then read the member that matches hdr.type: the structs
+// are the wire format as they are, so nothing is copied or converted.
+typedef union {
+    ota_proto_hdr_t hdr;
+    ota_proto_version_req_t version_req;
+    ota_proto_version_resp_t version_resp;
+    ota_proto_data_single_list_req_t data_single_list_req;
+    ota_proto_data_range_list_req_t data_range_list_req;
+    ota_proto_data_t data;
+    ota_proto_sector_hash_req_t sector_hash_req;
+    ota_proto_sector_hash_resp_t sector_hash_resp;
+    ota_proto_update_complete_t update_complete; // UPDATE_COMPLETE and UPDATE_COMPLETE_ACK
+    ota_proto_abort_t abort;
+    uint8_t raw[OTA_PROTO_MAX_PACKET_SIZE];
+} ota_proto_packet_t;
+static_assert(OTA_PROTO_MAX_PACKET_SIZE == sizeof(ota_proto_packet_t), "no packet is larger than a LoRa payload");
+static_assert(__ORDER_LITTLE_ENDIAN__ == __BYTE_ORDER__, "the structs are the wire format only on a little-endian CPU");
 
 #ifdef __cplusplus
 }

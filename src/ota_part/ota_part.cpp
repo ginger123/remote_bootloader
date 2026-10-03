@@ -6,9 +6,20 @@
 #include "esp_log.h"
 #include "nv_state.hpp"
 #include "lora_link.hpp"
-#include "ota_proto.h"
+#include "ota_link.hpp"
 
 static const char *TAG = "ota_part";
+
+// Which link test app_main() runs. Set to 1 for the raw LoRa ping test (backend side:
+// lora_backend.ping_pong), 0 for the OTA version request test (lora_backend.version_responder).
+#define OTA_PART_LORA_PING_TEST 0
+
+// Placeholder until the source of the device id is decided (docs/ota_protocol.md).
+#define OTA_PART_DEVICE_ID 1
+
+// OTA version test: send VERSION_REQ, expect VERSION_RESP from the backend.
+#define OTA_VERSION_REQ_PERIOD_MS   5000
+#define OTA_VERSION_RESP_TIMEOUT_MS 2000
 
 // LoRa ping test: send "PING <n>", expect "PONG <n>" from the backend board.
 #define LORA_PING_PERIOD_MS  2000
@@ -29,6 +40,7 @@ static void init_nv_state(NvState &nv_state)
 	       sha[0], sha[1], sha[2], sha[3]);
 }
 
+#if OTA_PART_LORA_PING_TEST
 // Checks both directions: ota_part TX -> backend RX, then backend TX -> ota_part RX.
 static void lora_ping_loop(LoraLink &link)
 {
@@ -81,6 +93,34 @@ static void lora_ping_loop(LoraLink &link)
 		vTaskDelay(pdMS_TO_TICKS(LORA_PING_PERIOD_MS));
 	}
 }
+#else
+// Checks the OTA packet encoding (VERSION_REQ) and decoding (VERSION_RESP, ABORT) end to end.
+static void ota_version_loop(OtaLink &ota, uint32_t current_ver)
+{
+	static ota_proto_packet_t pkt;
+
+	while (true) {
+		esp_err_t err = ota.send_version_req(current_ver);
+		if (ESP_OK != err) {
+			ESP_LOGE(TAG, "TX VERSION_REQ failed: %s", esp_err_to_name(err));
+		} else {
+			ESP_LOGI(TAG, "TX VERSION_REQ current_ver=%" PRIu32, current_ver);
+			err = ota.receive(&pkt, OTA_LINK_TYPE_BIT(OTA_PROTO_TYPE_VERSION_RESP), OTA_VERSION_RESP_TIMEOUT_MS);
+			if (ESP_OK != err) {
+				ESP_LOGW(TAG, "no VERSION_RESP: %s", esp_err_to_name(err));
+			} else if (OTA_PROTO_TYPE_ABORT == pkt.hdr.type) {
+				ESP_LOGW(TAG, "RX ABORT ver=%" PRIu32, (uint32_t)pkt.abort.ver);
+			} else {
+				const ota_proto_version_resp_t &resp = pkt.version_resp;
+				ESP_LOGI(TAG, "RX VERSION_RESP exists=%u new_ver=%" PRIu32 " num_sectors=%u sha256=%02x%02x%02x%02x...",
+				         (unsigned)resp.new_version_exists, (uint32_t)resp.new_ver, (unsigned)resp.num_sectors,
+				         resp.sha256[0], resp.sha256[1], resp.sha256[2], resp.sha256[3]);
+			}
+		}
+		vTaskDelay(pdMS_TO_TICKS(OTA_VERSION_REQ_PERIOD_MS));
+	}
+}
+#endif
 
 extern "C" void app_main(void)
 {
@@ -93,5 +133,10 @@ extern "C" void app_main(void)
 		ESP_LOGE(TAG, "LoRa init failed: %s", esp_err_to_name(err));
 		return;
 	}
+#if OTA_PART_LORA_PING_TEST
 	lora_ping_loop(link);
+#else
+	static OtaLink ota(link, OTA_PART_DEVICE_ID);
+	ota_version_loop(ota, nv_state.get_ver_number());
+#endif
 }

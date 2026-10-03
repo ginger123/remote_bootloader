@@ -231,7 +231,10 @@ class UpdateCompleteAck(UpdateComplete):
 
 @dataclass(frozen=True)
 class Abort:
-    """Reply to a request the backend will not serve; the front unit reboots and asks for the version again."""
+    """The backend will not serve the update to ver; the front unit reboots and asks for the version again.
+
+    Send it as the reply to a data request. The front unit also accepts it unsolicited, in any wait.
+    """
 
     TYPE: ClassVar[PacketType] = PacketType.ABORT
     device_id: int
