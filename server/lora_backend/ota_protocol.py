@@ -1,6 +1,6 @@
 """Packets of the OTA protocol between the front unit (ota_part) and the backend. No I/O here.
 
-Mirror of lib/ota_proto/include/ota_proto.h; change both together and bump PROTO_VERSION.
+Mirror of src/ota_part/ota_proto.h; change both together and bump PROTO_VERSION.
 Described in docs/ota_protocol.md.
 
 Packet (little-endian): proto_version (1) | type (1) | device_id (2) | type-specific body

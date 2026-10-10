@@ -9,7 +9,7 @@ SHA = bytes(range(ota.SHA256_LEN))
 BLOCK = bytes(range(ota.BLOCK_SIZE))
 
 # (packet, bytes on the wire). The bytes are written by hand from the structs in
-# lib/ota_proto/include/ota_proto.h, so they pin the Python layout to the C one.
+# src/ota_part/ota_proto.h, so they pin the Python layout to the C one.
 GOLDEN = [
     (ota.VersionReq(DEV, current_ver=7), HDR.format(0x01) + "07000000"),
     (ota.VersionResp(DEV, True, new_ver=8, num_sectors=1024, sha256=SHA),

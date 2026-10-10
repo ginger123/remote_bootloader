@@ -42,7 +42,7 @@ python -m unittest
 | File | Purpose |
 |---|---|
 | `lora_backend/protocol.py` | TLV frame encode/decode. No I/O. Mirror of `src/backend/serial_tlv_proto.h` |
-| `lora_backend/ota_protocol.py` | OTA packet encode/decode. No I/O. Mirror of `lib/ota_proto/include/ota_proto.h`, see `docs/ota_protocol.md` |
+| `lora_backend/ota_protocol.py` | OTA packet encode/decode. No I/O. Mirror of `src/ota_part/ota_proto.h`, see `docs/ota_protocol.md` |
 | `lora_backend/device.py` | `BackendDevice`: serial port, reader thread, `send_lora()` / `recv_lora()` |
 | `lora_backend/ping_pong.py` | The pong test (ota_part built with `OTA_PART_LORA_PING_TEST` 1) |
 | `lora_backend/version_responder.py` | OTA packet test: answers `VERSION_REQ` with a fixed `VERSION_RESP`, or `ABORT` with `--abort` |
