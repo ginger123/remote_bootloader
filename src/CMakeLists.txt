@@ -11,7 +11,8 @@ set(app_requires "")
 if(APP_ROLE STREQUAL "ota_part")
     # NvState writes nvs_ota; its key format is shared with the bootloader's nv_state component.
     list(APPEND app_include_dirs ${CMAKE_CURRENT_LIST_DIR}/../bootloader_components/nv_state/include)
-    list(APPEND app_requires nvs_flash)
+    # OtaUpdate writes the image to the main_app partition and checks its SHA256.
+    list(APPEND app_requires nvs_flash esp_partition mbedtls)
 elseif(APP_ROLE STREQUAL "backend")
     # SerialTlv talks to the host over the console UART.
     list(APPEND app_requires esp_driver_uart)

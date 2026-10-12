@@ -1,0 +1,150 @@
+"""OTA test backend: serves a random 7-sector image to ota_part.
+
+Answers every VERSION_REQ with "a new version exists" (or, with --ver, only to a front unit that
+runs an older version), then serves the data requests, the sector hash requests and
+UPDATE_COMPLETE for it.
+
+Run from server/:  python -m lora_backend.ota_responder --port COM6
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import logging
+import os
+import random
+import zlib
+
+from . import ota_protocol
+from .device import DEFAULT_BAUDRATE, BackendDevice, DeviceError
+from .ota_protocol import (
+    BLOCK_SIZE,
+    SECTOR_SIZE,
+    Abort,
+    Data,
+    DataRangeListReq,
+    DataSingleListReq,
+    Packet,
+    SectorHashReq,
+    SectorHashResp,
+    UpdateComplete,
+    UpdateCompleteAck,
+    VersionReq,
+    VersionResp,
+)
+
+log = logging.getLogger("ota_responder")
+
+RX_WAIT_S = 5.0
+NUM_SECTORS = 7
+# A DATA burst is logged once per this many blocks instead of once per packet.
+DATA_LOG_PERIOD = 16
+
+
+class OtaResponder:
+    """Decides the replies to the front unit's packets. No I/O here."""
+
+    def __init__(self, image: bytes, ver: int | None = None) -> None:
+        """ver is the version of the image. None makes it one ahead of whoever asks."""
+        if 0 == len(image) or 0 != len(image) % SECTOR_SIZE:
+            raise ValueError(f"image of {len(image)} bytes is not whole {SECTOR_SIZE}-byte sectors")
+        self.image = image
+        self.ver = ver
+        self.num_sectors = len(image) // SECTOR_SIZE
+        self.num_blocks = len(image) // BLOCK_SIZE
+        self.sha256 = hashlib.sha256(image).digest()
+
+    def handle(self, packet: Packet) -> list[Packet]:
+        """Replies to one received packet, in the order they are to be sent."""
+        if isinstance(packet, VersionReq):
+            if self.ver is None:
+                # Always one ahead of the front unit, so every request finds a new version.
+                new_ver = (packet.current_ver + 1) & 0xFFFFFFFF
+            elif packet.current_ver < self.ver:
+                new_ver = self.ver
+            else:
+                return [VersionResp(packet.device_id, False)]
+            return [VersionResp(packet.device_id, True, new_ver, self.num_sectors, self.sha256)]
+        if isinstance(packet, DataSingleListReq):
+            return self._data(packet, list(packet.block_nums))
+        if isinstance(packet, DataRangeListReq):
+            # Checked before the ranges are expanded: a bad one may span billions of blocks.
+            if any(start > end or end > self.num_blocks for start, end in packet.ranges):
+                log.warning("block range inverted or outside the %d of the image in %s", self.num_blocks, packet)
+                return [Abort(packet.device_id, packet.ver)]
+            return self._data(packet, [block_num for start, end in packet.ranges for block_num in range(start, end)])
+        if isinstance(packet, SectorHashReq):
+            return self._sector_hash(packet)
+        # UpdateCompleteAck is a subclass of UpdateComplete, but it is never ours to answer.
+        if isinstance(packet, UpdateComplete) and not isinstance(packet, UpdateCompleteAck):
+            return [UpdateCompleteAck(packet.device_id, packet.ver, packet.status)]
+        return []
+
+    def _data(self, request: DataSingleListReq | DataRangeListReq, block_nums: list[int]) -> list[Packet]:
+        if any(block_num >= self.num_blocks for block_num in block_nums):
+            log.warning("block outside the %d of the image in %s", self.num_blocks, request)
+            return [Abort(request.device_id, request.ver)]
+        return [
+            Data(request.device_id, request.ver, block_num,
+                 self.image[block_num * BLOCK_SIZE:(block_num + 1) * BLOCK_SIZE])
+            for block_num in block_nums
+        ]
+
+    def _sector_hash(self, request: SectorHashReq) -> list[Packet]:
+        if not request.sector_start < request.sector_end <= self.num_sectors:
+            log.warning("sector range outside the %d of the image in %s", self.num_sectors, request)
+            return []
+        crc32 = zlib.crc32(self.image[request.sector_start * SECTOR_SIZE:request.sector_end * SECTOR_SIZE])
+        return [SectorHashResp(request.device_id, request.ver, request.sector_start, request.sector_end, crc32)]
+
+
+def respond_loop(device: BackendDevice, responder: OtaResponder) -> None:
+    while True:
+        lora_packet = device.recv_lora(timeout=RX_WAIT_S)
+        if lora_packet is None:
+            log.info("waiting for a request...")
+            continue
+        try:
+            packet = ota_protocol.decode(lora_packet.payload)
+        except ValueError as exc:
+            log.warning("not an OTA packet (%s): %s", exc, lora_packet.payload.hex())
+            continue
+        log.info("RX %s rssi=%.1f dBm snr=%.1f dB", packet, lora_packet.rssi_dbm, lora_packet.snr_db)
+
+        responses = responder.handle(packet)
+        for index, response in enumerate(responses):
+            try:
+                device.send_lora(ota_protocol.encode(response))
+            except DeviceError as exc:
+                log.error("TX %s failed: %s", response, exc)
+                break
+            if not isinstance(response, Data):
+                log.info("TX %s", response)
+            elif 0 == (index + 1) % DATA_LOG_PERIOD or index + 1 == len(responses):
+                log.info("TX DATA %d/%d", index + 1, len(responses))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--port", required=True, help="serial port of the backend board, e.g. COM6 or /dev/ttyUSB0")
+    parser.add_argument("--baud", type=int, default=DEFAULT_BAUDRATE)
+    parser.add_argument("--seed", type=int, help="generate the same image on every run")
+    parser.add_argument("--ver", type=int, help="version of the image; without it every VERSION_REQ is "
+                        "answered with a version one above the front unit's")
+    args = parser.parse_args()
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)-7s %(name)s: %(message)s")
+    image_size = NUM_SECTORS * SECTOR_SIZE
+    image = os.urandom(image_size) if args.seed is None else random.Random(args.seed).randbytes(image_size)
+    responder = OtaResponder(image, args.ver)
+    log.info("image: %d sectors, %d blocks, crc32=0x%08x sha256=%s...", responder.num_sectors,
+             responder.num_blocks, zlib.crc32(image), responder.sha256[:4].hex())
+    with BackendDevice(args.port, args.baud) as device:
+        try:
+            respond_loop(device, responder)
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    main()

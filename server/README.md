@@ -29,6 +29,23 @@ It answers each `PING <n>` from ota_part with `PONG <n>`. Device logs are printe
 under the `device` logger; text that isn't in a frame (boot output, panics) under
 `device.raw`.
 
+The OTA process (ota_part built with `OTA_PART_LORA_PING_TEST` 0):
+
+```sh
+python -m lora_backend.ota_responder --port COM6 --ver 1 --seed 1
+```
+
+It generates a random 7-sector image and serves it: version, the requested blocks (448 `DATA`
+packets, about 5 minutes), the sector hash requests and `UPDATE_COMPLETE`. Start it, then reset
+the front unit, which runs the process once per boot and **writes the image to its `main_app`
+partition**.
+
+- `--ver N`: the image is version N, offered only to a front unit on an older version. Without
+  it every `VERSION_REQ` is answered with a version one above the front unit's, so every boot
+  updates again.
+- `--seed N`: the same image on every run. Needed to resume an update after restarting the
+  script, because the front unit refuses an image whose SHA256 changed under the same version.
+
 On Linux the user needs access to the port (usually the `dialout` group).
 
 ## Tests
@@ -46,4 +63,5 @@ python -m unittest
 | `lora_backend/device.py` | `BackendDevice`: serial port, reader thread, `send_lora()` / `recv_lora()` |
 | `lora_backend/ping_pong.py` | The pong test (ota_part built with `OTA_PART_LORA_PING_TEST` 1) |
 | `lora_backend/version_responder.py` | OTA packet test: answers `VERSION_REQ` with a fixed `VERSION_RESP`, or `ABORT` with `--abort` |
-| `tests/` | Unit tests of both protocols (no hardware) |
+| `lora_backend/ota_responder.py` | OTA test backend: serves a random 7-sector image (version, data, sector hash, update complete) |
+| `tests/` | Unit tests of both protocols and of the OTA responder (no hardware) |
