@@ -93,7 +93,7 @@ sends and receives LoRa packets between ota_part and backend. It uses RadioLib
 through a small HAL on ESP-IDF drivers (`EspIdfHal`).
 
 - SX1262 on VSPI: SCK 18, MISO 19, MOSI 23, CS 5, DIO1 33, RST 14, BUSY 32 (both boards).
-- 917.5 MHz, RadioLib defaults otherwise (BW 125 kHz, SF9, CR 4/7, 10 dBm).
+- 917.5 MHz, BW 500 kHz, SF7; RadioLib defaults otherwise (CR 4/7, 10 dBm).
 - One instance only (the DIO1 callback has no argument).
 
 Current test: ota_part sends `PING <n>` every 2 s and waits for `PONG <n>`.

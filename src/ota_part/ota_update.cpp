@@ -26,8 +26,8 @@ static const char *TAG = "ota_update";
 
 #define OTA_UPDATE_VERSION_REQ_PERIOD_MS   5000
 #define OTA_UPDATE_VERSION_RESP_TIMEOUT_MS 2000
-// Longest silence inside a DATA burst. One DATA packet is about 0.6 s on air with the modem
-// settings of LoraLink, so this covers a few lost packets in a row.
+// Longest silence inside a DATA burst. One DATA packet is about 45 ms on air with the modem
+// settings of LoraLink, so this covers many lost packets in a row.
 #define OTA_UPDATE_DATA_TIMEOUT_MS         3000
 #define OTA_UPDATE_HASH_RESP_TIMEOUT_MS    3000
 #define OTA_UPDATE_COMPLETE_ACK_TIMEOUT_MS 3000
