@@ -36,15 +36,19 @@ public:
 
     /**
      * Run the process until the device is up to date, the update is complete, or an error that
-     * retrying can't fix (NVS, flash, image SHA256). Link failures and backend aborts are retried
-     * from the version request for as long as it takes.
+     * retrying can't fix (NVS, flash). Link failures, backend aborts and an image that fails its
+     * SHA256 check are retried from the version request for as long as it takes. An installed
+     * image that no longer matches its SHA256 is downloaded again.
      *
-     * @return ESP_OK if the device runs the backend's version now.
+     * @param[out] updated true if an image was written and verified, so main_app is new.
+     * @return ESP_OK if the device holds the backend's version now.
      */
-    esp_err_t run();
+    esp_err_t run(bool *updated);
 
 private:
-    esp_err_t attempt(bool *retry);
+    esp_err_t attempt(bool *retry, bool *updated);
+    esp_err_t check_installed_image();
+    esp_err_t restart_download();
     esp_err_t receive(uint32_t accept_mask, uint32_t timeout_ms);
     esp_err_t get_version(ota_proto_version_resp_t *resp);
     esp_err_t save_metadata(const ota_proto_version_resp_t &version);

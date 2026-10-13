@@ -4,6 +4,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
+#include "esp_system.h"
 #include "nv_state.hpp"
 #include "lora_link.hpp"
 #include "ota_link.hpp"
@@ -11,12 +12,24 @@
 
 static const char *TAG = "ota_part";
 
+// ota_part must NEVER enter deep sleep (esp_deep_sleep_start() and the like), nor may any code it
+// links. The bootloader starts main_app on every wake from deep sleep without verifying it, on the
+// grounds that only a verified main_app can have gone to sleep (selected_boot_partition() in
+// bootloader_components/main/bootloader_start.c). A wake of ota_part would start a main_app that
+// may be missing, half written or damaged. To wait, use vTaskDelay() or light sleep; if ota_part
+// ever has to deep-sleep, the bootloader has to run its full decision on a wake first.
+
 // Which link test app_main() runs. Set to 1 for the raw LoRa ping test (backend side:
 // lora_backend.ping_pong), 0 for the OTA process (lora_backend.ota_responder).
 #define OTA_PART_LORA_PING_TEST 0
 
 // Placeholder until the source of the device id is decided (docs/ota_protocol.md).
 #define OTA_PART_DEVICE_ID 1
+
+// Pause before the restart that follows a failure ota_part can't get past.
+#define OTA_PART_ERROR_RESTART_DELAY_MS 10000
+// Time between two runs of the OTA process while there is nothing to update.
+#define OTA_PART_POLL_PERIOD_MS         60000
 
 // LoRa ping test: send "PING <n>", expect "PONG <n>" from the backend board.
 #define LORA_PING_PERIOD_MS  2000
@@ -93,6 +106,15 @@ static void lora_ping_loop(LoraLink &link)
 }
 #endif
 
+// ota_part runs unattended: nobody is there to reset it, so a failure it can't get past ends in a
+// restart, after which the bootloader decides again.
+[[noreturn]] static void restart_after_error(const char *what, esp_err_t err)
+{
+	ESP_LOGE(TAG, "%s: %s, restarting in %d ms", what, esp_err_to_name(err), OTA_PART_ERROR_RESTART_DELAY_MS);
+	vTaskDelay(pdMS_TO_TICKS(OTA_PART_ERROR_RESTART_DELAY_MS));
+	esp_restart();
+}
+
 extern "C" void app_main(void)
 {
 	static NvState nv_state;
@@ -101,24 +123,34 @@ extern "C" void app_main(void)
 	static LoraLink link;
 	esp_err_t err = link.init();
 	if (ESP_OK != err) {
-		ESP_LOGE(TAG, "LoRa init failed: %s", esp_err_to_name(err));
-		return;
+		restart_after_error("LoRa init failed", err);
 	}
 #if OTA_PART_LORA_PING_TEST
 	lora_ping_loop(link);
 #else
 	if (ESP_OK != nv_err) {
 		// The update's progress could not be stored, so nothing may be flashed.
-		ESP_LOGE(TAG, "no OTA without nv_state: %s", esp_err_to_name(nv_err));
-		return;
+		restart_after_error("no OTA without nv_state", nv_err);
 	}
 	static OtaLink ota(link, OTA_PART_DEVICE_ID);
 	static OtaUpdate update(ota, nv_state);
 	err = update.init();
-	if (ESP_OK == err) {
-		// Runs once per boot.
-		err = update.run();
+	if (ESP_OK != err) {
+		restart_after_error("OTA init failed", err);
 	}
-	ESP_LOGI(TAG, "OTA process ended: %s, reset to run it again", esp_err_to_name(err));
+	while (true) {
+		bool updated = false;
+		err = update.run(&updated);
+		if (ESP_OK != err) {
+			restart_after_error("OTA process failed", err);
+		}
+		if (updated) {
+			ESP_LOGI(TAG, "restarting for the bootloader to start the new main_app");
+			esp_restart();
+		}
+		// Up to date, yet the bootloader did not start main_app (no image was ever installed, or
+		// the image is not bootable): only a new version from the backend changes that.
+		vTaskDelay(pdMS_TO_TICKS(OTA_PART_POLL_PERIOD_MS));
+	}
 #endif
 }

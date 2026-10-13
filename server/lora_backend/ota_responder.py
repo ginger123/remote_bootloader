@@ -1,8 +1,8 @@
-"""OTA test backend: serves a random 7-sector image to ota_part.
+"""OTA test backend: serves a random 7-sector image, or an image file, to ota_part.
 
 Answers every VERSION_REQ with "a new version exists" (or, with --ver, only to a front unit that
 runs an older version), then serves the data requests, the sector hash requests and
-UPDATE_COMPLETE for it.
+UPDATE_COMPLETE for it. With --ver, requests for any other version are answered with ABORT.
 
 Run from server/:  python -m lora_backend.ota_responder --port COM6
 """
@@ -14,6 +14,7 @@ import logging
 import os
 import random
 import zlib
+from pathlib import Path
 
 from . import ota_protocol
 from .device import DEFAULT_BAUDRATE, BackendDevice, DeviceError
@@ -39,6 +40,13 @@ RX_WAIT_S = 5.0
 NUM_SECTORS = 7
 # A DATA burst is logged once per this many blocks instead of once per packet.
 DATA_LOG_PERIOD = 16
+# Erased flash: what the front unit's slot holds behind an image that ends inside a sector.
+PAD_BYTE = b"\xff"
+
+
+def pad_to_sectors(image: bytes) -> bytes:
+    """image filled up to whole sectors; SHA256, CRCs and blocks refer to the padded image."""
+    return image + PAD_BYTE * (-len(image) % SECTOR_SIZE)
 
 
 class OtaResponder:
@@ -63,8 +71,12 @@ class OtaResponder:
             elif packet.current_ver < self.ver:
                 new_ver = self.ver
             else:
+                log.debug("No new version available")
                 return [VersionResp(packet.device_id, False)]
             return [VersionResp(packet.device_id, True, new_ver, self.num_sectors, self.sha256)]
+        if isinstance(packet, (DataSingleListReq, DataRangeListReq, SectorHashReq)) and not self._has_version(packet.ver):
+            log.warning("ver %d is not the %d of the image in %s", packet.ver, self.ver, packet)
+            return [Abort(packet.device_id, packet.ver)]
         if isinstance(packet, DataSingleListReq):
             return self._data(packet, list(packet.block_nums))
         if isinstance(packet, DataRangeListReq):
@@ -79,6 +91,10 @@ class OtaResponder:
         if isinstance(packet, UpdateComplete) and not isinstance(packet, UpdateCompleteAck):
             return [UpdateCompleteAck(packet.device_id, packet.ver, packet.status)]
         return []
+
+    def _has_version(self, ver: int) -> bool:
+        # Without a fixed version the image is whatever version was last offered.
+        return self.ver is None or ver == self.ver
 
     def _data(self, request: DataSingleListReq | DataRangeListReq, block_nums: list[int]) -> list[Packet]:
         if any(block_num >= self.num_blocks for block_num in block_nums):
@@ -131,11 +147,21 @@ def main() -> None:
     parser.add_argument("--seed", type=int, help="generate the same image on every run")
     parser.add_argument("--ver", type=int, help="version of the image; without it every VERSION_REQ is "
                         "answered with a version one above the front unit's")
+    parser.add_argument("--image", type=Path, help="serve this file (e.g. main_app's firmware.bin), padded to "
+                        "whole sectors, instead of a random image")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)-7s %(name)s: %(message)s")
     image_size = NUM_SECTORS * SECTOR_SIZE
-    image = os.urandom(image_size) if args.seed is None else random.Random(args.seed).randbytes(image_size)
+    if args.image is not None:
+        log.info("reading image")
+        image = pad_to_sectors(args.image.read_bytes())
+    elif args.seed is None:
+        log.info("random with seed")
+        image = os.urandom(image_size)
+    else:
+        log.info("random no seed")
+        image = random.Random(args.seed).randbytes(image_size)
     responder = OtaResponder(image, args.ver)
     log.info("image: %d sectors, %d blocks, crc32=0x%08x sha256=%s...", responder.num_sectors,
              responder.num_blocks, zlib.crc32(image), responder.sha256[:4].hex())

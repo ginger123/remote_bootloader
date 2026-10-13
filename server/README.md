@@ -36,13 +36,26 @@ python -m lora_backend.ota_responder --port COM6 --ver 1 --seed 1
 ```
 
 It generates a random 7-sector image and serves it: version, the requested blocks (448 `DATA`
-packets, about 5 minutes), the sector hash requests and `UPDATE_COMPLETE`. Start it, then reset
-the front unit, which runs the process once per boot and **writes the image to its `main_app`
-partition**.
+packets, about 5 minutes), the sector hash requests and `UPDATE_COMPLETE`. The front unit asks
+whenever its bootloader starts `ota_part`, **writes the image to its `main_app` partition** and
+restarts. The bootloader accepts the random image by its SHA256, ESP-IDF then rejects it as not
+bootable and `ota_part` runs again.
 
-- `--ver N`: the image is version N, offered only to a front unit on an older version. Without
-  it every `VERSION_REQ` is answered with a version one above the front unit's, so every boot
-  updates again.
+- `--ver N`: the image is version N, offered only to a front unit on an older version, and data
+  or sector hash requests for any other version are answered with `ABORT`. Without it every
+  `VERSION_REQ` is answered with a version one above the front unit's, so the unit updates again
+  and again.
+- `--image FILE`: serve this file, padded with 0xFF to whole sectors, instead of the random image.
+  With the `main_app` image the front unit ends up running `main_app` (about 40 sectors, half an
+  hour).
+
+To build `main_app` and get that image file (the app image only, without the bootloader and the
+partition table a build also produces):
+
+```sh
+python -m lora_backend.build_image          # builds, writes images/main_app.bin
+python -m lora_backend.ota_responder --port COM6 --ver 1 --image images/main_app.bin
+```
 - `--seed N`: the same image on every run. Needed to resume an update after restarting the
   script, because the front unit refuses an image whose SHA256 changed under the same version.
 
@@ -63,5 +76,6 @@ python -m unittest
 | `lora_backend/device.py` | `BackendDevice`: serial port, reader thread, `send_lora()` / `recv_lora()` |
 | `lora_backend/ping_pong.py` | The pong test (ota_part built with `OTA_PART_LORA_PING_TEST` 1) |
 | `lora_backend/version_responder.py` | OTA packet test: answers `VERSION_REQ` with a fixed `VERSION_RESP`, or `ABORT` with `--abort` |
-| `lora_backend/ota_responder.py` | OTA test backend: serves a random 7-sector image (version, data, sector hash, update complete) |
+| `lora_backend/ota_responder.py` | OTA test backend: serves a random 7-sector image or an image file (version, data, sector hash, update complete) |
+| `lora_backend/build_image.py` | Example: builds `main_app` and writes its image, padded to whole sectors, for `ota_responder --image` |
 | `tests/` | Unit tests of both protocols and of the OTA responder (no hardware) |

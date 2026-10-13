@@ -6,48 +6,11 @@
 
 static const char *TAG = "nv_state";
 
-static constexpr size_t SHA256_HEX_LEN = NV_STATE_SHA256_LEN * 2;
+static_assert(NV_STATE_SHA256_WORDS * sizeof(uint64_t) == NV_STATE_SHA256_LEN, "the SHA256 is stored as u64 words");
 
-static int hex_nibble(char c)
-{
-	if (c >= '0' && c <= '9') {
-		return c - '0';
-	}
-	if (c >= 'a' && c <= 'f') {
-		return c - 'a' + 10;
-	}
-	if (c >= 'A' && c <= 'F') {
-		return c - 'A' + 10;
-	}
-	return -1;
-}
-
-// Same rules as decode_sha256() in the bootloader's nv_state.c.
-static esp_err_t decode_sha256(const char *hex, uint8_t out[NV_STATE_SHA256_LEN])
-{
-	if (strlen(hex) != SHA256_HEX_LEN) {
-		return ESP_ERR_INVALID_SIZE;
-	}
-	for (size_t i = 0; i < NV_STATE_SHA256_LEN; i++) {
-		int hi = hex_nibble(hex[2 * i]);
-		int lo = hex_nibble(hex[2 * i + 1]);
-		if (hi < 0 || lo < 0) {
-			return ESP_ERR_INVALID_STATE;
-		}
-		out[i] = static_cast<uint8_t>((hi << 4) | lo);
-	}
-	return ESP_OK;
-}
-
-static void encode_sha256(const uint8_t sha256[NV_STATE_SHA256_LEN], char out[SHA256_HEX_LEN + 1])
-{
-	static const char digits[] = "0123456789abcdef";
-	for (size_t i = 0; i < NV_STATE_SHA256_LEN; i++) {
-		out[2 * i] = digits[sha256[i] >> 4];
-		out[2 * i + 1] = digits[sha256[i] & 0x0f];
-	}
-	out[SHA256_HEX_LEN] = '\0';
-}
+static const char *const SHA256_KEYS[NV_STATE_SHA256_WORDS] = {
+	NV_STATE_KEY_SHA256_0, NV_STATE_KEY_SHA256_1, NV_STATE_KEY_SHA256_2, NV_STATE_KEY_SHA256_3,
+};
 
 // Keeps the first error, logging each failed key.
 static void note_error(esp_err_t *first_err, esp_err_t err, const char *key)
@@ -103,8 +66,10 @@ esp_err_t NvState::init()
 	open_ = true;
 
 	uint8_t is_initialized = 0;
-	if (nvs_get_u8(handle_, NV_STATE_KEY_IS_INITIALIZED, &is_initialized) != ESP_OK || is_initialized != 1) {
-		ESP_LOGI(TAG, "%s not initialized, writing defaults", NV_STATE_PARTITION);
+	if (nvs_get_u8(handle_, NV_STATE_KEY_IS_INITIALIZED, &is_initialized) != ESP_OK ||
+	    is_initialized != NV_STATE_FORMAT_VERSION) {
+		ESP_LOGI(TAG, "%s not initialized (format %u, want %u), writing defaults", NV_STATE_PARTITION,
+		         static_cast<unsigned>(is_initialized), static_cast<unsigned>(NV_STATE_FORMAT_VERSION));
 		err = write_defaults();
 		if (err != ESP_OK) {
 			ESP_LOGE(TAG, "Failed to write defaults: %s", esp_err_to_name(err));
@@ -125,7 +90,7 @@ esp_err_t NvState::write_defaults()
 	    (err = set_sha256(zero_sha256)) != ESP_OK ||
 	    (err = set_sector_num(0)) != ESP_OK ||
 	    (err = set_total_sectors(0)) != ESP_OK ||
-	    (err = nvs_set_u8(handle_, NV_STATE_KEY_IS_INITIALIZED, 1)) != ESP_OK) {
+	    (err = nvs_set_u8(handle_, NV_STATE_KEY_IS_INITIALIZED, NV_STATE_FORMAT_VERSION)) != ESP_OK) {
 		return err;
 	}
 	return commit();
@@ -138,9 +103,11 @@ esp_err_t NvState::load()
 		return ESP_ERR_INVALID_STATE;
 	}
 
+	// note - this should never occur since we will catch this case during init
+	// and use write_defaults
 	uint8_t is_initialized = 0;
 	esp_err_t err = nvs_get_u8(handle_, NV_STATE_KEY_IS_INITIALIZED, &is_initialized);
-	if (err != ESP_OK || is_initialized != 1) {
+	if (err != ESP_OK || is_initialized != NV_STATE_FORMAT_VERSION) {
 		ESP_LOGW(TAG, "%s not initialized, state is invalid", NV_STATE_PARTITION);
 		return ESP_ERR_NVS_NOT_INITIALIZED;
 	}
@@ -149,25 +116,21 @@ esp_err_t NvState::load()
 	uint32_t ver_number = 0;
 	uint32_t sector_num = 0;
 	uint32_t total_sectors = 0;
-	char sha256_hex[SHA256_HEX_LEN + 1] = {};
-	size_t sha256_hex_len = sizeof(sha256_hex);
+	uint64_t sha256_words[NV_STATE_SHA256_WORDS] = {};
 
 	note_error(&err, nvs_get_u8(handle_, NV_STATE_KEY_IN_UPDATE, &in_update), NV_STATE_KEY_IN_UPDATE);
 	note_error(&err, nvs_get_u32(handle_, NV_STATE_KEY_VER_NUMBER, &ver_number), NV_STATE_KEY_VER_NUMBER);
-	note_error(&err, nvs_get_str(handle_, NV_STATE_KEY_SHA256, sha256_hex, &sha256_hex_len), NV_STATE_KEY_SHA256);
+	for (size_t i = 0; i < NV_STATE_SHA256_WORDS; i++) {
+		note_error(&err, nvs_get_u64(handle_, SHA256_KEYS[i], &sha256_words[i]), SHA256_KEYS[i]);
+	}
 	note_error(&err, nvs_get_u32(handle_, NV_STATE_KEY_SECTOR_NUM, &sector_num), NV_STATE_KEY_SECTOR_NUM);
 	note_error(&err, nvs_get_u32(handle_, NV_STATE_KEY_TOTAL_SECTORS, &total_sectors), NV_STATE_KEY_TOTAL_SECTORS);
-	if (err == ESP_OK) {
-		err = decode_sha256(sha256_hex, sha256_);
-		if (err != ESP_OK) {
-			ESP_LOGE(TAG, "Invalid %s value: %s", NV_STATE_KEY_SHA256, esp_err_to_name(err));
-		}
-	}
 	if (err != ESP_OK) {
 		reset_to_defaults();
 		return err;
 	}
 
+	memcpy(sha256_, sha256_words, sizeof(sha256_));
 	in_update_ = in_update != 0;
 	ver_number_ = ver_number;
 	sector_num_ = sector_num;
@@ -204,13 +167,16 @@ esp_err_t NvState::set_sha256(const uint8_t sha256[NV_STATE_SHA256_LEN])
 	if (!open_) {
 		return ESP_ERR_INVALID_STATE;
 	}
-	char sha256_hex[SHA256_HEX_LEN + 1];
-	encode_sha256(sha256, sha256_hex);
-	esp_err_t err = nvs_set_str(handle_, NV_STATE_KEY_SHA256, sha256_hex);
-	if (err == ESP_OK) {
-		memcpy(sha256_, sha256, NV_STATE_SHA256_LEN);
+	uint64_t sha256_words[NV_STATE_SHA256_WORDS];
+	memcpy(sha256_words, sha256, sizeof(sha256_words));
+	for (size_t i = 0; i < NV_STATE_SHA256_WORDS; i++) {
+		esp_err_t err = nvs_set_u64(handle_, SHA256_KEYS[i], sha256_words[i]);
+		if (err != ESP_OK) {
+			return err;
+		}
 	}
-	return err;
+	memcpy(sha256_, sha256, NV_STATE_SHA256_LEN);
+	return ESP_OK;
 }
 
 esp_err_t NvState::set_sector_num(uint32_t sector_num)

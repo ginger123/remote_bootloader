@@ -20,9 +20,8 @@ public:
 	esp_err_t init();
 
 	// Same checks and return codes as nv_state_load() in the bootloader:
-	// ESP_ERR_NVS_NOT_INITIALIZED if is_initialized is missing or not 1,
-	// the key's error if one is missing / has the wrong type,
-	// ESP_ERR_INVALID_SIZE / ESP_ERR_INVALID_STATE for a bad SHA256.
+	// ESP_ERR_NVS_NOT_INITIALIZED if is_initialized is missing or not
+	// NV_STATE_FORMAT_VERSION, the key's error if one is missing / has the wrong type.
 	// On any error the getters return defaults.
 	esp_err_t load();
 
