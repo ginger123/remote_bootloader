@@ -30,7 +30,7 @@ SHA256_LEN = 32
 
 _HDR = struct.Struct("<BBH")
 _U32 = struct.Struct("<I")
-_VERSION_RESP = struct.Struct(f"<BIH{SHA256_LEN}s")
+_VERSION_RESP = struct.Struct(f"<IH{SHA256_LEN}s")
 _RANGE = struct.Struct("<II")
 _DATA = struct.Struct(f"<II{BLOCK_SIZE}s")
 _SECTOR_HASH_REQ = struct.Struct("<IHH")
@@ -58,7 +58,8 @@ class Status(enum.IntEnum):
     """Status of UPDATE_COMPLETE and UPDATE_COMPLETE_ACK. The list is not final."""
 
     OK = 0
-    FAILED = 1
+    FAILED = 1 # TODO: Decide what failed means and what causes thos response
+    REFUSED_DOWNGRADE = 2  # the version of VERSION_RESP is older than the front unit's
 
 
 def _unpack_exact(fmt: struct.Struct, body: bytes) -> tuple:
@@ -91,27 +92,25 @@ class VersionReq:
 
 @dataclass(frozen=True)
 class VersionResp:
-    """sha256 is of the image padded with 0xFF to num_sectors * SECTOR_SIZE.
+    """The version the backend offers, whatever the front unit runs; the front unit decides.
 
-    If new_version_exists is False the other fields are zero.
+    sha256 is of the image padded with 0xFF to num_sectors * SECTOR_SIZE.
     """
 
     TYPE: ClassVar[PacketType] = PacketType.VERSION_RESP
     device_id: int
-    new_version_exists: bool
-    new_ver: int = 0
-    num_sectors: int = 0
+    new_ver: int
+    num_sectors: int
     sha256: bytes = bytes(SHA256_LEN)
 
     def _body(self) -> bytes:
         if len(self.sha256) != SHA256_LEN:
             raise ValueError(f"sha256 of {len(self.sha256)} bytes, expected {SHA256_LEN}")
-        return _VERSION_RESP.pack(self.new_version_exists, self.new_ver, self.num_sectors, self.sha256)
+        return _VERSION_RESP.pack(self.new_ver, self.num_sectors, self.sha256)
 
     @classmethod
     def _from_body(cls, device_id: int, body: bytes) -> VersionResp:
-        exists, new_ver, num_sectors, sha256 = _unpack_exact(_VERSION_RESP, body)
-        return cls(device_id, bool(exists), new_ver, num_sectors, sha256)
+        return cls(device_id, *_unpack_exact(_VERSION_RESP, body))
 
 
 @dataclass(frozen=True)

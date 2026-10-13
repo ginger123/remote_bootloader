@@ -41,10 +41,11 @@ whenever its bootloader starts `ota_part`, **writes the image to its `main_app` 
 restarts. The bootloader accepts the random image by its SHA256, ESP-IDF then rejects it as not
 bootable and `ota_part` runs again.
 
-- `--ver N`: the image is version N, offered only to a front unit on an older version, and data
-  or sector hash requests for any other version are answered with `ABORT`. Without it every
-  `VERSION_REQ` is answered with a version one above the front unit's, so the unit updates again
-  and again.
+- `--ver N`: the image is version N and every `VERSION_REQ` is answered with it; the front unit
+  decides (newer: update, same image: nothing or resume, same version with another image: update,
+  older: refused with `UPDATE_COMPLETE(REFUSED_DOWNGRADE)`). Data or sector hash requests for any
+  other version are answered with `ABORT`. Without `--ver` every `VERSION_REQ` is answered with a
+  version one above the front unit's, so the unit updates again and again.
 - `--image FILE`: serve this file, padded with 0xFF to whole sectors, instead of the random image.
   With the `main_app` image the front unit ends up running `main_app` (about 40 sectors, half an
   hour).

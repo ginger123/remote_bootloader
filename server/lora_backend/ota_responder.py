@@ -1,8 +1,8 @@
 """OTA test backend: serves a random 7-sector image, or an image file, to ota_part.
 
-Answers every VERSION_REQ with "a new version exists" (or, with --ver, only to a front unit that
-runs an older version), then serves the data requests, the sector hash requests and
-UPDATE_COMPLETE for it. With --ver, requests for any other version are answered with ABORT.
+Answers every VERSION_REQ with the version of the image (--ver, or without it one above the front
+unit's), then serves the data requests, the sector hash requests and UPDATE_COMPLETE for it. With
+--ver, requests for any other version are answered with ABORT.
 
 Run from server/:  python -m lora_backend.ota_responder --port COM6
 """
@@ -28,6 +28,7 @@ from .ota_protocol import (
     Packet,
     SectorHashReq,
     SectorHashResp,
+    Status,
     UpdateComplete,
     UpdateCompleteAck,
     VersionReq,
@@ -64,16 +65,12 @@ class OtaResponder:
 
     def handle(self, packet: Packet) -> list[Packet]:
         """Replies to one received packet, in the order they are to be sent."""
+        # TODO: responde via a registry with handlers for each packet type
         if isinstance(packet, VersionReq):
-            if self.ver is None:
-                # Always one ahead of the front unit, so every request finds a new version.
-                new_ver = (packet.current_ver + 1) & 0xFFFFFFFF
-            elif packet.current_ver < self.ver:
-                new_ver = self.ver
-            else:
-                log.debug("No new version available")
-                return [VersionResp(packet.device_id, False)]
-            return [VersionResp(packet.device_id, True, new_ver, self.num_sectors, self.sha256)]
+            # Without a fixed version: always one ahead of the front unit, so every request finds
+            # a new version. The front unit decides what to do with the offer.
+            new_ver = (packet.current_ver + 1) & 0xFFFFFFFF if self.ver is None else self.ver
+            return [VersionResp(packet.device_id, new_ver, self.num_sectors, self.sha256)]
         if isinstance(packet, (DataSingleListReq, DataRangeListReq, SectorHashReq)) and not self._has_version(packet.ver):
             log.warning("ver %d is not the %d of the image in %s", packet.ver, self.ver, packet)
             return [Abort(packet.device_id, packet.ver)]
@@ -89,6 +86,8 @@ class OtaResponder:
             return self._sector_hash(packet)
         # UpdateCompleteAck is a subclass of UpdateComplete, but it is never ours to answer.
         if isinstance(packet, UpdateComplete) and not isinstance(packet, UpdateCompleteAck):
+            if Status.REFUSED_DOWNGRADE == packet.status:
+                log.warning("front unit %d refused the downgrade to ver %d", packet.device_id, packet.ver)
             return [UpdateCompleteAck(packet.device_id, packet.ver, packet.status)]
         return []
 
@@ -145,8 +144,8 @@ def main() -> None:
     parser.add_argument("--port", required=True, help="serial port of the backend board, e.g. COM6 or /dev/ttyUSB0")
     parser.add_argument("--baud", type=int, default=DEFAULT_BAUDRATE)
     parser.add_argument("--seed", type=int, help="generate the same image on every run")
-    parser.add_argument("--ver", type=int, help="version of the image; without it every VERSION_REQ is "
-                        "answered with a version one above the front unit's")
+    parser.add_argument("--ver", type=int, help="version of the image, offered to every front unit; without it "
+                        "every VERSION_REQ is answered with a version one above the front unit's")
     parser.add_argument("--image", type=Path, help="serve this file (e.g. main_app's firmware.bin), padded to "
                         "whole sectors, instead of a random image")
     args = parser.parse_args()

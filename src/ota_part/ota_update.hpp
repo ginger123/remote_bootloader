@@ -46,7 +46,17 @@ public:
     esp_err_t run(bool *updated);
 
 private:
+    // What to do with the version the backend offers.
+    enum class Decision {
+        UP_TO_DATE,       // the offered image is installed
+        RESUME,           // the offered image is the one being downloaded
+        NEW_UPDATE,       // download the offered image from its start
+        REFUSE_DOWNGRADE, // the offered version is older than the stored one
+    };
+
     esp_err_t attempt(bool *retry, bool *updated);
+    Decision decide(const ota_proto_version_resp_t &offer) const;
+    esp_err_t start_update(const ota_proto_version_resp_t &offer, bool *retry);
     esp_err_t check_installed_image();
     esp_err_t restart_download();
     esp_err_t receive(uint32_t accept_mask, uint32_t timeout_ms);

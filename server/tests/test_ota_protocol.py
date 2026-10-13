@@ -12,9 +12,8 @@ BLOCK = bytes(range(ota.BLOCK_SIZE))
 # src/ota_part/ota_proto.h, so they pin the Python layout to the C one.
 GOLDEN = [
     (ota.VersionReq(DEV, current_ver=7), HDR.format(0x01) + "07000000"),
-    (ota.VersionResp(DEV, True, new_ver=8, num_sectors=1024, sha256=SHA),
-     HDR.format(0x02) + "01 08000000 0004" + SHA.hex()),
-    (ota.VersionResp(DEV, False), HDR.format(0x02) + "00 00000000 0000" + "00" * ota.SHA256_LEN),
+    (ota.VersionResp(DEV, new_ver=8, num_sectors=1024, sha256=SHA),
+     HDR.format(0x02) + "08000000 0004" + SHA.hex()),
     (ota.DataSingleListReq(DEV, ver=8, block_nums=(0, 65535)), HDR.format(0x03) + "08000000 00000000 ffff0000"),
     (ota.DataRangeListReq(DEV, ver=8, ranges=((0, 64), (128, 65536))),
      HDR.format(0x04) + "08000000 00000000 40000000 80000000 00000100"),
@@ -24,6 +23,7 @@ GOLDEN = [
      HDR.format(0x07) + "08000000 0000 0004 efbeadde"),
     (ota.UpdateComplete(DEV, ver=8, status=ota.Status.OK), HDR.format(0x08) + "08000000 00"),
     (ota.UpdateCompleteAck(DEV, ver=8, status=ota.Status.FAILED), HDR.format(0x09) + "08000000 01"),
+    (ota.UpdateComplete(DEV, ver=8, status=ota.Status.REFUSED_DOWNGRADE), HDR.format(0x08) + "08000000 02"),
     (ota.Abort(DEV, ver=8), HDR.format(0x0A) + "08000000"),
 ]
 
@@ -48,7 +48,7 @@ class GoldenTest(unittest.TestCase):
         # The static_assert values in ota_proto.h.
         sizes = {type(packet).__name__: len(bytes.fromhex(wire)) for packet, wire in GOLDEN}
         self.assertEqual(sizes, {
-            "VersionReq": 8, "VersionResp": 43, "DataSingleListReq": 8 + 2 * 4, "DataRangeListReq": 8 + 2 * 8,
+            "VersionReq": 8, "VersionResp": 42, "DataSingleListReq": 8 + 2 * 4, "DataRangeListReq": 8 + 2 * 8,
             "Data": 76, "SectorHashReq": 12, "SectorHashResp": 16, "UpdateComplete": 9, "UpdateCompleteAck": 9,
             "Abort": 8,
         })
@@ -80,7 +80,7 @@ class LimitsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             encode(ota.Data(DEV, 1, 0, bytes(ota.BLOCK_SIZE - 1)))
         with self.assertRaises(ValueError):
-            encode(ota.VersionResp(DEV, True, 1, 1, bytes(ota.SHA256_LEN + 1)))
+            encode(ota.VersionResp(DEV, 1, 1, bytes(ota.SHA256_LEN + 1)))
 
 
 class MalformedTest(unittest.TestCase):

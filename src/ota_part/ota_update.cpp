@@ -86,46 +86,30 @@ esp_err_t OtaUpdate::attempt(bool *retry, bool *updated)
     ota_proto_version_resp_t version;
     ESP_RETURN_ON_ERROR(get_version(&version), TAG, "version check failed");
 
-    const bool offered = (0 != version.new_version_exists);
-    const uint32_t offered_ver = version.new_ver;
-    const uint16_t offered_sectors = version.num_sectors;
-    const size_t partition_sectors = partition_->size / OTA_PROTO_SECTOR_SIZE;
-
-    // TODO: refactor this huge if/else-if block since it's horribly complicated
-    // TODO: consider extracting to function
-    if (offered && (offered_ver > nv_state_.get_ver_number())) {
-        if ((0 == offered_sectors) || (offered_sectors > partition_sectors)) {
-            ESP_LOGE(TAG, "ver %" PRIu32 " has %u sectors, %s holds 1..%u", offered_ver, (unsigned)offered_sectors,
-                     OTA_UPDATE_PARTITION_LABEL, (unsigned)partition_sectors);
-            return ESP_ERR_INVALID_SIZE;
-        }
-        ESP_LOGI(TAG, "updating from ver %" PRIu32 " to %" PRIu32 ", %u sectors", nv_state_.get_ver_number(),
-                 offered_ver, (unsigned)offered_sectors);
-        *retry = false;
-        ESP_RETURN_ON_ERROR(save_metadata(version), TAG, "saving the update state failed");
-    } else if (!nv_state_.is_in_update()) {
-        // no new version exists and we aren't currently updating - so exit
+    Decision decision = decide(version);
+    if (Decision::REFUSE_DOWNGRADE == decision) {
+        ESP_LOGW(TAG, "refusing the downgrade from ver %" PRIu32 " to %" PRIu32, nv_state_.get_ver_number(),
+                 (uint32_t)version.new_ver);
+        send_complete(version.new_ver, OTA_PROTO_STATUS_REFUSED_DOWNGRADE);
+        // The stored version stays the one to run, or to finish downloading.
+        decision = nv_state_.is_in_update() ? Decision::RESUME : Decision::UP_TO_DATE;
+    }
+    if (Decision::UP_TO_DATE == decision) {
         ESP_LOGI(TAG, "ver %" PRIu32 " is up to date", nv_state_.get_ver_number());
         *retry = false;
         return ESP_OK;
-    } else if (offered && nv_state_.is_in_update() && ((offered_ver != nv_state_.get_ver_number()) ||
-                           (offered_sectors != nv_state_.get_total_sectors()) ||
-                           (0 != memcmp(version.sha256, nv_state_.get_sha256(), NV_STATE_SHA256_LEN)))) {
-        // The backend's image is not the one this update started with, yet it is not newer.
-        // Nothing here can tell which side is right, so nothing is flashed.
-        ESP_LOGE(TAG, "backend offers ver %" PRIu32 " (%u sectors, sha256 %02x%02x%02x%02x...) which does not match "
-                 "the update in progress to ver %" PRIu32 " (%" PRIu32 " sectors)",
-                 offered_ver, (unsigned)offered_sectors, version.sha256[0], version.sha256[1], version.sha256[2],
-                 version.sha256[3], nv_state_.get_ver_number(), nv_state_.get_total_sectors());
-        // This will cause a re-attempt on the OTA
-        return ESP_ERR_INVALID_RESPONSE;
-    } else {
+    }
+    if (Decision::NEW_UPDATE == decision) {
+        ESP_RETURN_ON_ERROR(start_update(version, retry), TAG, "starting the update failed");
+    }
+    if (Decision::RESUME == decision) {
         ESP_LOGI(TAG, "resuming the update to ver %" PRIu32 " at sector %" PRIu32 "/%" PRIu32,
                  nv_state_.get_ver_number(), nv_state_.get_sector_num(), nv_state_.get_total_sectors());
     }
 
     const uint32_t ver = nv_state_.get_ver_number();
     const uint32_t total_sectors = nv_state_.get_total_sectors();
+    const size_t partition_sectors = partition_->size / OTA_PROTO_SECTOR_SIZE;
     *retry = false;
     if ((0 == total_sectors) || (total_sectors > partition_sectors) || (nv_state_.get_sector_num() > total_sectors)) {
         ESP_LOGE(TAG, "stored update state is inconsistent: sector %" PRIu32 "/%" PRIu32,
@@ -165,6 +149,56 @@ esp_err_t OtaUpdate::attempt(bool *retry, bool *updated)
     ESP_LOGI(TAG, "update to ver %" PRIu32 " complete", ver);
     *updated = true;
     send_complete(ver, OTA_PROTO_STATUS_OK);
+    return ESP_OK;
+}
+
+// The backend always offers one version. A newer one is taken and an older one refused. The same
+// version must be the same image: if its size or SHA256 differ, the backend replaced the image
+// under that version and it is downloaded anew.
+OtaUpdate::Decision OtaUpdate::decide(const ota_proto_version_resp_t &offer) const
+{
+    const uint32_t offered_ver = offer.new_ver;
+    const uint32_t stored_ver = nv_state_.get_ver_number();
+
+    if (offered_ver > stored_ver) {
+        return Decision::NEW_UPDATE;
+    }
+    if (offered_ver < stored_ver) {
+        return Decision::REFUSE_DOWNGRADE;
+    }
+    if (offer.num_sectors != nv_state_.get_total_sectors()) {
+        return Decision::NEW_UPDATE;
+    }
+    if (0 != memcmp(offer.sha256, nv_state_.get_sha256(), NV_STATE_SHA256_LEN)) {
+        return Decision::NEW_UPDATE;
+    }
+    if (nv_state_.is_in_update()) {
+        return Decision::RESUME;
+    }
+    return Decision::UP_TO_DATE;
+}
+
+// Stores the offered image as the update in progress, at sector 0. An image that does not fit the
+// partition is the backend's mistake, which a later offer may correct, so *retry stays set for it.
+esp_err_t OtaUpdate::start_update(const ota_proto_version_resp_t &offer, bool *retry)
+{
+    const uint32_t offered_ver = offer.new_ver;
+    const uint16_t offered_sectors = offer.num_sectors;
+    const size_t partition_sectors = partition_->size / OTA_PROTO_SECTOR_SIZE;
+
+    if ((0 == offered_sectors) || (offered_sectors > partition_sectors)) {
+        ESP_LOGE(TAG, "ver %" PRIu32 " with %u sectors total, %s can only hold %u", offered_ver, (unsigned)offered_sectors,
+                 OTA_UPDATE_PARTITION_LABEL, (unsigned)partition_sectors);
+        *retry = true;
+        return ESP_ERR_INVALID_SIZE;
+    }
+    if (offered_ver == nv_state_.get_ver_number()) {
+        ESP_LOGW(TAG, "the backend's ver %" PRIu32 " is another image than the stored one", offered_ver);
+    }
+    ESP_LOGI(TAG, "updating from ver %" PRIu32 " to %" PRIu32 ", %u sectors", nv_state_.get_ver_number(),
+             offered_ver, (unsigned)offered_sectors);
+    *retry = false;
+    ESP_RETURN_ON_ERROR(save_metadata(offer), TAG, "saving the update state failed");
     return ESP_OK;
 }
 
@@ -225,8 +259,8 @@ esp_err_t OtaUpdate::get_version(ota_proto_version_resp_t *resp)
             err = receive(OTA_LINK_TYPE_BIT(OTA_PROTO_TYPE_VERSION_RESP), OTA_UPDATE_VERSION_RESP_TIMEOUT_MS);
             if (ESP_OK == err) {
                 *resp = pkt_.version_resp;
-                ESP_LOGI(TAG, "RX VERSION_RESP exists=%u new_ver=%" PRIu32 " num_sectors=%u sha256=%02x%02x%02x%02x...",
-                         (unsigned)resp->new_version_exists, (uint32_t)resp->new_ver, (unsigned)resp->num_sectors,
+                ESP_LOGI(TAG, "RX VERSION_RESP new_ver=%" PRIu32 " num_sectors=%u sha256=%02x%02x%02x%02x...",
+                         (uint32_t)resp->new_ver, (unsigned)resp->num_sectors,
                          resp->sha256[0], resp->sha256[1], resp->sha256[2], resp->sha256[3]);
                 return ESP_OK;
             }
