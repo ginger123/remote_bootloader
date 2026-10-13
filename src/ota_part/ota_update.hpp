@@ -1,0 +1,74 @@
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+#include "esp_err.h"
+#include "esp_partition.h"
+#include "nv_state.hpp"
+#include "ota_link.hpp"
+
+// Sectors that are downloaded into RAM, verified and then flashed together. A larger group means
+// fewer hash requests and NVS commits, and a larger buffer inside OtaUpdate.
+#define OTA_UPDATE_SECTORS_PER_GROUP 4
+#define OTA_UPDATE_BLOCKS_PER_GROUP  (OTA_UPDATE_SECTORS_PER_GROUP * OTA_PROTO_BLOCKS_PER_SECTOR)
+#define OTA_UPDATE_BITS_PER_BYTE     8
+
+/**
+ * The update process of the front unit: asks the backend for a new version, downloads the image
+ * group by group and writes it to the main_app partition, keeping its progress in NvState so an
+ * interrupted update resumes after a reboot.
+ *
+ * A group is flashed only after its CRC matched the backend's, so missing or damaged data never
+ * costs an erase cycle.
+ *
+ * The object holds the group buffer, so it must not live on a stack.
+ */
+class OtaUpdate {
+public:
+    /** ota and nv_state must be initialized by the caller and outlive this object. */
+    OtaUpdate(OtaLink &ota, NvState &nv_state);
+
+    OtaUpdate(const OtaUpdate &) = delete;
+    OtaUpdate &operator=(const OtaUpdate &) = delete;
+
+    /** Find the partition the image is written to. */
+    esp_err_t init();
+
+    /**
+     * Run the process until the device is up to date, the update is complete, or an error that
+     * retrying can't fix (NVS, flash, image SHA256). Link failures and backend aborts are retried
+     * from the version request for as long as it takes.
+     *
+     * @return ESP_OK if the device runs the backend's version now.
+     */
+    esp_err_t run();
+
+private:
+    esp_err_t attempt(bool *retry);
+    esp_err_t receive(uint32_t accept_mask, uint32_t timeout_ms);
+    esp_err_t get_version(ota_proto_version_resp_t *resp);
+    esp_err_t save_metadata(const ota_proto_version_resp_t &version);
+
+    esp_err_t download_group(uint32_t ver, uint16_t first_sector, uint16_t num_sectors, uint32_t *crc);
+    esp_err_t request_missing(uint32_t ver, uint32_t first_block, uint32_t num_blocks);
+    esp_err_t receive_burst(uint32_t ver, uint32_t first_block, uint32_t num_blocks, uint32_t *missing);
+    esp_err_t fetch_crc(uint32_t ver, uint16_t sector_start, uint16_t sector_end, uint32_t *crc);
+    esp_err_t mark_bad_sectors(uint32_t ver, uint16_t first_sector, uint16_t num_sectors, uint32_t *missing);
+
+    esp_err_t flash_group(uint16_t first_sector, uint16_t num_sectors, uint32_t crc);
+    esp_err_t check_image(uint32_t total_sectors, bool *matches);
+    void send_complete(uint32_t ver, ota_proto_status_t status);
+
+    bool is_received(uint32_t block) const;
+    void set_received(uint32_t block);
+
+    OtaLink &ota_;
+    NvState &nv_state_;
+    const esp_partition_t *partition_ = nullptr;
+
+    ota_proto_packet_t pkt_ = {};
+    ota_proto_block_range_t ranges_[OTA_PROTO_RANGE_LIST_MAX_ENTRIES] = {};
+    // The group being downloaded, and one bit per block of it that was received.
+    uint8_t group_buf_[OTA_UPDATE_SECTORS_PER_GROUP * OTA_PROTO_SECTOR_SIZE] = {};
+    uint8_t received_[OTA_UPDATE_BLOCKS_PER_GROUP / OTA_UPDATE_BITS_PER_BYTE] = {};
+};
