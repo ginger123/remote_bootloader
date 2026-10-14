@@ -11,15 +11,19 @@ The bootloader is kept minimal. It only decides which of two programs to boot:
 | `nvs_ota`    | data / nvs     | `0x1f0000` | 20K    | Separate NVS for ota_part                |
 | `log_append` | data / `0x40`  | `0x1f5000` | 4K     | Append-only boot counter     |
 | `nvs`        | data / nvs     | `0x1f6000` | 20K    | NVS (used by main_app)                   |
-| `main_app`   | app / ota_0    | `0x200000` | 2M     | Main program (`src/main_app/`)           |
+| `main_app`   | app / ota_0    | `0x200000` | 6M     | Main program (`src/main_app/`)           |
 
 `main_app` is the last partition, so a growing main image can't overwrite
-anything. See [partitions.csv](partitions.csv).
+anything. See [partitions.csv](partitions.csv), the layout for an 8 MB board (Heltec V3).
+[partitions_4mb.csv](partitions_4mb.csv) is the same layout for a 4 MB board
+(NodeMCU-32S); only `main_app` is smaller (2M). See [Boards](#boards).
 
 The partition table is at `0xD000` (`CONFIG_PARTITION_TABLE_OFFSET`), not the
-default `0x8000`, so the custom bootloader has 48K (`0x1000`-`0xCFFF`). Nothing
-may be placed below `0xE000`. PlatformIO doesn't run ESP-IDF's bootloader size
-check, so after bootloader changes make sure `bootloader.bin` stays under `0xC000`.
+default `0x8000`. The second-stage bootloader starts at `0x0` on ESP32-S3 and at
+`0x1000` on ESP32, so the custom bootloader has 52K (`0x0`-`0xCFFF`) on the Heltec V3
+and 48K (`0x1000`-`0xCFFF`) on the NodeMCU. Nothing may be placed below `0xE000`.
+PlatformIO doesn't run ESP-IDF's bootloader size check, so after bootloader changes
+make sure `bootloader.bin` stays under `0xC000`.
 
 The bootloader chooses the slot in `selected_boot_partition()` in
 [bootloader_start.c](bootloader_components/main/bootloader_start.c).
@@ -60,8 +64,10 @@ All of this is handled by [scripts/flash_slots.py](scripts/flash_slots.py)
 (and [scripts/skip_own_build.py](scripts/skip_own_build.py) for `flash_all`).
 
 Each env has its own sdkconfig (`sdkconfig.main_app`, `sdkconfig.ota_part`),
-generated from [sdkconfig.defaults](sdkconfig.defaults) when missing. Put project
-settings in `sdkconfig.defaults`, then delete the env sdkconfigs to regenerate them.
+generated from [sdkconfig.defaults](sdkconfig.defaults) and `sdkconfig.defaults.<target>`
+(flash size: [esp32s3](sdkconfig.defaults.esp32s3) 8 MB, [esp32](sdkconfig.defaults.esp32)
+4 MB) when missing. Put project settings in `sdkconfig.defaults`, then delete the env
+sdkconfigs to regenerate them.
 There is only one bootloader and partition table on the board, so the sdkconfigs
 must stay identical. `flash_all` refuses to flash if they differ.
 
@@ -75,7 +81,7 @@ It lives in `src/backend/` and is separate from everything above:
   Instead, [bootloader_components/main/CMakeLists.txt](bootloader_components/main/CMakeLists.txt)
   builds IDF's own `bootloader_start.c` when the sdkconfig is `sdkconfig.backend`.
 - It uses its own partition table, [partitions_backend.csv](partitions_backend.csv)
-  (one factory app).
+  (one factory app; fits both boards).
 - It isn't in `default_envs` or `flash_all`. Build and flash it explicitly:
 
 ```sh
@@ -85,6 +91,36 @@ pio run -e backend -t upload --upload-port COMx
 With both boards connected, pass the port (or set `upload_port` / `monitor_port`
 in the env) so you don't flash the wrong board.
 
+### Boards
+
+Either board can be either unit. Today the front unit (`ota_part`, `main_app`,
+`flash_all`) is a **Heltec WiFi LoRa 32 V3** and the backend a **NodeMCU-32S** with an
+external SX1262.
+
+| Board                          | PIO board                | MCU, flash       | LoRa board flag                  |
+|--------------------------------|--------------------------|------------------|----------------------------------|
+| Heltec WiFi LoRa 32 V3         | `heltec_wifi_lora_32_V3` | ESP32-S3, 8 MB   | `-DLORA_LINK_BOARD_HELTEC_V3`     |
+| NodeMCU-32S + SX1262 module    | `nodemcu-32s`            | ESP32, 4 MB      | `-DLORA_LINK_BOARD_NODEMCU_SX1262` |
+
+[platformio.ini](platformio.ini) has one section per board (`[board_heltec_v3]`,
+`[board_nodemcu]`: PIO board + LoRa flag) and one per unit (`[frontend]`,
+`[backend_unit]`: which board, which partition table). The envs only reference the
+unit sections.
+
+To move a unit to the other board:
+
+1. In its unit section, point both `${board_...}` references at the other board.
+2. Front unit only: set `partitions` to the table for the board's flash size,
+   `partitions.csv` (8 MB, Heltec V3) or `partitions_4mb.csv` (4 MB, NodeMCU).
+   The backend keeps `partitions_backend.csv` on either board.
+3. Delete the unit's sdkconfigs (`sdkconfig.ota_part` and `sdkconfig.main_app`, or
+   `sdkconfig.backend`); they are regenerated for the new chip on the next build.
+   A sdkconfig for the wrong chip does not build.
+4. Check `upload_port` / `monitor_port` (the backend pins `COM6`).
+
+The Heltec V3's USB port is a CP2102 on UART0, so console, upload (auto-reset into
+download mode) and the backend's serial TLV link work as on the NodeMCU.
+
 ### LoRa link (`lib/lora_link`)
 
 `LoraLink` ([lib/lora_link/include/lora_link.hpp](lib/lora_link/include/lora_link.hpp))
@@ -92,8 +128,17 @@ sends and receives LoRa packets between ota_part and backend. It uses RadioLib
 (`lib_deps` of those two envs only; `main_app` has `lib_ignore = lora_link`)
 through a small HAL on ESP-IDF drivers (`EspIdfHal`).
 
-- SX1262 on VSPI: SCK 18, MISO 19, MOSI 23, CS 5, DIO1 33, RST 14, BUSY 32 (both boards).
-- 917.5 MHz, BW 500 kHz, SF7; RadioLib defaults otherwise (CR 4/7, 10 dBm).
+- SX1262 wiring, selected by the `LORA_LINK_BOARD_*` flag (see [Boards](#boards)):
+
+  | Board              | SPI host  | SCK | MISO | MOSI | CS | DIO1 | RST | BUSY | TCXO (DIO3) |
+  |--------------------|-----------|-----|------|------|----|------|-----|------|-------------|
+  | Heltec V3 (on-board) | SPI2    | 9   | 11   | 10   | 8  | 14   | 12  | 13   | 1.8 V       |
+  | NodeMCU (module)   | SPI3/VSPI | 18  | 19   | 23   | 5  | 33   | 14  | 32   | 1.6 V       |
+
+  DIO2 drives the RF switch on both (RadioLib's default). A wrong TCXO voltage makes
+  `begin()` fail with -706/-707.
+- 917.5 MHz, BW 500 kHz, SF7; RadioLib defaults otherwise (CR 4/7, private sync word,
+  10 dBm, preamble 8), spelled out in `lora_link.hpp`.
 - One instance only (the DIO1 callback has no argument).
 
 Current test: ota_part sends `PING <n>` every 2 s and waits for `PONG <n>`.

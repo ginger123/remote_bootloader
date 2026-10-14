@@ -1,0 +1,17 @@
+# Front unit (ota_part + main_app) layout for a 4 MB board, e.g. the NodeMCU-32S (ESP32).
+# Select it with `partitions` in [frontend] in platformio.ini. partitions.csv is the 8 MB layout.
+# Name,      Type, SubType, Offset,   Size
+# App partitions are selected by name (board_build.app_partition_name in platformio.ini),
+# and their offsets are read from here, so app offsets must be explicit.
+# main_app is the last partition so a growing main_app image can't overwrite anything.
+# TODO: put nvs partition in a more sane location
+# TODO: reduce ota_part size to actually gain from this solution
+# The partition table itself is at 0xD000 (CONFIG_PARTITION_TABLE_OFFSET), which leaves
+# 0x1000-0xCFFF (48K) for the custom bootloader. Nothing may be placed below 0xE000.
+otadata,     data, ota,     0xe000,   0x2000
+ota_part,    app,  ota_1,   0x10000,  0x1E0000
+nvs_ota,     data, nvs,     0x1F0000, 0x5000
+# one 4K sector holding the append-only boot counter (boot_counter_format.h).
+log_append,  data, 0x40,    0x1F5000, 0x1000
+nvs,         data, nvs,     0x1F6000, 0x5000
+main_app,    app,  ota_0,   0x200000, 0x200000

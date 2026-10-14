@@ -6,7 +6,24 @@
 #include <RadioLib.h>
 #include "esp_idf_hal.hpp"
 
-// SX1262 wiring, the same on the ota_part and backend boards.
+// SX1262 wiring, per board. The board is chosen with a LORA_LINK_BOARD_* build flag
+// (lora_board_flag in platformio.ini), so either board can be either unit.
+#if defined(LORA_LINK_BOARD_HELTEC_V3)
+// Heltec WiFi LoRa 32 V3 (ESP32-S3): SX1262 on the board, wired by Heltec (schematic and the
+// Arduino variant's pins_arduino.h, which calls DIO1 "DIO0"). The pins aren't the FSPI IO_MUX
+// pins, so they go through the GPIO matrix, which is fine at this SPI clock.
+#define LORA_LINK_SPI_HOST  SPI2_HOST
+#define LORA_LINK_PIN_SCK   9
+#define LORA_LINK_PIN_MISO  11
+#define LORA_LINK_PIN_MOSI  10
+#define LORA_LINK_PIN_CS    8
+#define LORA_LINK_PIN_DIO1  14
+#define LORA_LINK_PIN_RST   12
+#define LORA_LINK_PIN_BUSY  13
+// The board's TCXO is powered from DIO3 at 1.8 V; a wrong value fails begin() with -706/-707.
+#define LORA_LINK_TCXO_VOLTAGE 1.8f
+#elif defined(LORA_LINK_BOARD_NODEMCU_SX1262)
+// NodeMCU-32S (ESP32) with an external SX1262 module on VSPI.
 #define LORA_LINK_SPI_HOST  SPI3_HOST  // VSPI, the Arduino default SPI bus
 #define LORA_LINK_PIN_SCK   18
 #define LORA_LINK_PIN_MISO  19
@@ -15,15 +32,25 @@
 #define LORA_LINK_PIN_DIO1  33
 #define LORA_LINK_PIN_RST   14
 #define LORA_LINK_PIN_BUSY  32
+// RadioLib's default, what this module has always run with.
+#define LORA_LINK_TCXO_VOLTAGE 1.6f
+#else
+#error "Select the LoRa board with a LORA_LINK_BOARD_* build flag (lora_board_flag in platformio.ini)"
+#endif
+// DIO2 drives the RF switch on both boards; RadioLib's begin() enables that by default.
 #define LORA_LINK_SPI_HZ    (2000000) //2Mhz
 
 // Israel's licensed ISM band for LoRa is 917-920 MHz. BW and SF are set for speed over range:
 // about 16x faster than RadioLib's defaults (125 kHz, SF9) for about 11 dB less sensitivity.
-// Other modem settings are RadioLib's defaults (CR 4/7, private sync word, 10 dBm); both sides
-// must match.
+// The rest are RadioLib's defaults, spelled out because begin() takes the TCXO voltage after
+// them. Both sides must match.
 #define LORA_LINK_FREQ_MHZ  917.5f
 #define LORA_LINK_BW_KHZ    500.0f
 #define LORA_LINK_SF        7
+#define LORA_LINK_CR        7  // 4/7
+#define LORA_LINK_SYNC_WORD RADIOLIB_SX126X_SYNC_WORD_PRIVATE
+#define LORA_LINK_POWER_DBM 10
+#define LORA_LINK_PREAMBLE_LEN 8
 
 // Largest LoRa payload the SX1262 supports.
 #define LORA_LINK_MAX_PAYLOAD (255)
