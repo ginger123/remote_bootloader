@@ -18,6 +18,7 @@
 #include "bootloader_common.h"
 #include "bootloader_hooks.h"
 #include "nv_state.h"
+#include "boot_counter.h"
 
 static const char *TAG = "boot";
 
@@ -68,10 +69,28 @@ static bool main_app_is_valid(const bootloader_state_t *bs, const nv_state_t *st
     return true;
 }
 
+// Counts this boot in the log_append partition. A failure only costs the count: the boot goes on.
+static void count_boot_and_increment(void) {
+    boot_counter_t *counter;
+    esp_err_t err = boot_counter_init(&counter);
+    if (ESP_OK != err) {
+        ESP_LOGW(TAG, "boot counter failed init (0x%x)", err);
+        return;
+    }
+    ESP_LOGI(TAG, "boot count before inc: %" PRIu32, boot_counter_get_count(counter));
+    err = boot_counter_increment(counter);
+    if (ESP_OK != err) {
+        ESP_LOGW(TAG, "boot counter failed increment (0x%x)", err);
+    }
+}
+
 // main_app only when it is the verified image of a finished update, ota_part otherwise.
 // More conditions (boot counter, battery level) are to be added here.
 static boot_target_t get_boot_target(const bootloader_state_t *bs)
 {
+    // Cold boots only: a wake from deep sleep does not get here, so it costs no flash write.
+    count_boot_and_increment();
+
     const nv_state_t *state;
     esp_err_t err = nv_state_load(&state);
     if (ESP_OK != err) {

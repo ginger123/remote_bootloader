@@ -13,7 +13,7 @@ if(SDKCONFIG MATCHES "sdkconfig\.backend$")
 else()
     idf_component_register(SRCS "bootloader_start.c"
                         INCLUDE_DIRS "."
-                        REQUIRES bootloader bootloader_support nv_state)
+                        REQUIRES bootloader bootloader_support nv_state boot_counter)
 endif()
 
 # Use the linker scripts of the actual bootloader

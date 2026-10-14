@@ -6,6 +6,7 @@
 #include "esp_log.h"
 #include "esp_system.h"
 #include "nv_state.hpp"
+#include "boot_counter.hpp"
 #include "lora_link.hpp"
 #include "ota_link.hpp"
 #include "ota_update.hpp"
@@ -120,8 +121,18 @@ extern "C" void app_main(void)
 	static NvState nv_state;
 	[[maybe_unused]] const esp_err_t nv_err = init_nv_state(nv_state);
 
+	// Informative only for now: nothing here depends on the count.
+	// TODO: use
+	static BootCounter boot_counter;
+	esp_err_t err = boot_counter.init();
+	if (ESP_OK == err) {
+		ESP_LOGI(TAG, "boot count: %" PRIu32, boot_counter.get_count());
+	} else {
+		ESP_LOGW(TAG, "boot counter invalid: %s", esp_err_to_name(err));
+	}
+
 	static LoraLink link;
-	esp_err_t err = link.init();
+	err = link.init();
 	if (ESP_OK != err) {
 		restart_after_error("LoRa init failed", err);
 	}

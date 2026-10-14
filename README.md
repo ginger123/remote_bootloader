@@ -9,7 +9,7 @@ The bootloader is kept minimal. It only decides which of two programs to boot:
 | `otadata`    | data / ota     | `0xe000`   | 8K     | OTA selection data                       |
 | `ota_part`   | app / ota_1    | `0x10000`  | 1920K  | OTA / recovery program (`src/ota_part/`) |
 | `nvs_ota`    | data / nvs     | `0x1f0000` | 20K    | Separate NVS for ota_part                |
-| `log_append` | data / `0x40`  | `0x1f5000` | 4K     | Reserved for future writes (temp name)   |
+| `log_append` | data / `0x40`  | `0x1f5000` | 4K     | Append-only boot counter     |
 | `nvs`        | data / nvs     | `0x1f6000` | 20K    | NVS (used by main_app)                   |
 | `main_app`   | app / ota_0    | `0x200000` | 2M     | Main program (`src/main_app/`)           |
 
