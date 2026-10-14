@@ -30,6 +30,9 @@ typedef enum {
 
 #define SHA256_HEX_LEN (NV_STATE_SHA256_LEN * 2)
 
+// Every Nth counted boot goes to ota_part to check for an update.
+#define BOOT_PERIODIC_CHECK_INTERVAL 5
+
 static void log_sha256(const char *name, const uint8_t sha256[NV_STATE_SHA256_LEN])
 {
     char hex[SHA256_HEX_LEN + 1] = {0}; // bootloader_sha256_hex_to_str() does not terminate the string
@@ -69,28 +72,30 @@ static bool main_app_is_valid(const bootloader_state_t *bs, const nv_state_t *st
     return true;
 }
 
-// Counts this boot in the log_append partition. A failure only costs the count: the boot goes on.
-static void count_boot_and_increment(void) {
+// Counts this boot in the log_append partition; true when it is time for ota_part to check for
+// an update. A boot_counter failure also returns true: ota_part is the safe target.
+static bool is_periodic_check_due(void)
+{
     boot_counter_t *counter;
     esp_err_t err = boot_counter_init(&counter);
     if (ESP_OK != err) {
         ESP_LOGW(TAG, "boot counter failed init (0x%x)", err);
-        return;
+        return true;
     }
-    ESP_LOGI(TAG, "boot count before inc: %" PRIu32, boot_counter_get_count(counter));
     err = boot_counter_increment(counter);
     if (ESP_OK != err) {
         ESP_LOGW(TAG, "boot counter failed increment (0x%x)", err);
+        return true;
     }
+    const uint32_t count = boot_counter_get_count(counter);
+    ESP_LOGI(TAG, "boot count: %" PRIu32, count);
+    return 0 == (count % BOOT_PERIODIC_CHECK_INTERVAL);
 }
 
-// main_app only when it is the verified image of a finished update, ota_part otherwise.
-// More conditions (boot counter, battery level) are to be added here.
+// main_app only when it is the verified image of a finished update and no periodic update check
+// is due, ota_part otherwise. More conditions (battery level) are to be added here.
 static boot_target_t get_boot_target(const bootloader_state_t *bs)
 {
-    // Cold boots only: a wake from deep sleep does not get here, so it costs no flash write.
-    count_boot_and_increment();
-
     const nv_state_t *state;
     esp_err_t err = nv_state_load(&state);
     if (ESP_OK != err) {
@@ -107,11 +112,15 @@ static boot_target_t get_boot_target(const bootloader_state_t *bs)
         ESP_LOGI(TAG, "main_app: in update");
         return BOOT_TARGET_OTA_PART;
     }
-    // TODO: add periodic checks here
-    if (main_app_is_valid(bs, state))  {
-        return BOOT_TARGET_MAIN_APP;
+    if (!main_app_is_valid(bs, state))  {
+        return BOOT_TARGET_OTA_PART;
     }
-    return BOOT_TARGET_OTA_PART;
+    // Cold boots only: a wake from deep sleep does not get here, so it costs no flash write.
+    if (is_periodic_check_due()) {
+        ESP_LOGI(TAG, "main_app: periodic update check");
+        return BOOT_TARGET_OTA_PART;
+    }
+    return BOOT_TARGET_MAIN_APP;
 }
 
 static int select_partition_number(bootloader_state_t *bs);
