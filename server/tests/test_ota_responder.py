@@ -4,7 +4,7 @@ import unittest
 import zlib
 
 from lora_backend import ota_protocol as ota
-from lora_backend.ota_responder import NUM_SECTORS, OtaResponder
+from lora_backend.ota_responder import NUM_SECTORS, OtaResponder, pad_to_sectors
 
 DEVICE_ID = 1
 VER = 8
@@ -26,20 +26,38 @@ class OtaResponderTest(unittest.TestCase):
             (resp,) = self.responder.handle(ota.VersionReq(DEVICE_ID, current_ver))
             self.assertEqual(
                 resp,
-                ota.VersionResp(DEVICE_ID, True, (current_ver + 1) & 0xFFFFFFFF, NUM_SECTORS,
+                ota.VersionResp(DEVICE_ID, (current_ver + 1) & 0xFFFFFFFF, NUM_SECTORS,
                                 hashlib.sha256(IMAGE).digest()),
             )
             ota.encode(resp)
 
-    def test_fixed_version_is_offered_only_to_an_older_front_unit(self) -> None:
+    def test_fixed_version_is_offered_to_every_front_unit(self) -> None:
         responder = OtaResponder(IMAGE, ver=5)
         sha256 = hashlib.sha256(IMAGE).digest()
-        for current_ver in (0, 4):
+        for current_ver in (0, 4, 5, 6):
             self.assertEqual(responder.handle(ota.VersionReq(DEVICE_ID, current_ver)),
-                             [ota.VersionResp(DEVICE_ID, True, 5, NUM_SECTORS, sha256)])
-        for current_ver in (5, 6):
-            self.assertEqual(responder.handle(ota.VersionReq(DEVICE_ID, current_ver)),
-                             [ota.VersionResp(DEVICE_ID, False)])
+                             [ota.VersionResp(DEVICE_ID, 5, NUM_SECTORS, sha256)])
+
+    def test_fixed_version_aborts_requests_for_another_version(self) -> None:
+        responder = OtaResponder(IMAGE, ver=5)
+        for ver in (4, 6):
+            requests = (
+                ota.DataSingleListReq(DEVICE_ID, ver, (0,)),
+                ota.DataRangeListReq(DEVICE_ID, ver, ((0, 1),)),
+                ota.SectorHashReq(DEVICE_ID, ver, 0, 1),
+            )
+            for request in requests:
+                self.assertEqual(responder.handle(request), [ota.Abort(DEVICE_ID, ver)])
+        (data,) = responder.handle(ota.DataSingleListReq(DEVICE_ID, 5, (0,)))
+        self.assertIsInstance(data, ota.Data)
+        (sector_hash,) = responder.handle(ota.SectorHashReq(DEVICE_ID, 5, 0, 1))
+        self.assertIsInstance(sector_hash, ota.SectorHashResp)
+
+    def test_pad_to_sectors(self) -> None:
+        self.assertEqual(pad_to_sectors(IMAGE), IMAGE)
+        self.assertEqual(pad_to_sectors(b""), b"")
+        self.assertEqual(pad_to_sectors(IMAGE[:-3]), IMAGE[:-3] + b"\xff" * 3)
+        self.assertEqual(pad_to_sectors(b"\x01"), b"\x01" + b"\xff" * (ota.SECTOR_SIZE - 1))
 
     def test_whole_image_range_returns_every_block_in_order(self) -> None:
         responses = self.responder.handle(ota.DataRangeListReq(DEVICE_ID, VER, ((0, NUM_BLOCKS),)))
@@ -80,6 +98,10 @@ class OtaResponderTest(unittest.TestCase):
     def test_update_complete_is_acked(self) -> None:
         (resp,) = self.responder.handle(ota.UpdateComplete(DEVICE_ID, VER, ota.Status.FAILED))
         self.assertEqual(resp, ota.UpdateCompleteAck(DEVICE_ID, VER, ota.Status.FAILED))
+
+    def test_refused_downgrade_is_acked(self) -> None:
+        (resp,) = self.responder.handle(ota.UpdateComplete(DEVICE_ID, VER, ota.Status.REFUSED_DOWNGRADE))
+        self.assertEqual(resp, ota.UpdateCompleteAck(DEVICE_ID, VER, ota.Status.REFUSED_DOWNGRADE))
 
     def test_backend_packets_get_no_reply(self) -> None:
         for packet in (ota.UpdateCompleteAck(DEVICE_ID, VER, ota.Status.OK), ota.Abort(DEVICE_ID, VER)):

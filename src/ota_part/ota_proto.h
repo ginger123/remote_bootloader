@@ -47,8 +47,9 @@ typedef enum {
 
 // Status of UPDATE_COMPLETE and UPDATE_COMPLETE_ACK. The list is not final.
 typedef enum {
-    OTA_PROTO_STATUS_OK     = 0,
+    OTA_PROTO_STATUS_OK = 0,
     OTA_PROTO_STATUS_FAILED = 1,
+    OTA_PROTO_STATUS_REFUSED_DOWNGRADE = 2, // the version of VERSION_RESP is older than the front unit's
 } ota_proto_status_t;
 
 typedef struct __attribute__((packed)) {
@@ -64,16 +65,16 @@ typedef struct __attribute__((packed)) {
 } ota_proto_version_req_t;
 static_assert(8 == sizeof(ota_proto_version_req_t), "ota_proto_version_req_t is part of the wire format");
 
-// The image is padded with 0xFF to num_sectors * OTA_PROTO_SECTOR_SIZE; the SHA256 covers the
-// padded image. If new_version_exists is 0 the other fields are zero.
+// The version the backend offers, whatever the front unit runs; the front unit decides what to do
+// with it. The image is padded with 0xFF to num_sectors * OTA_PROTO_SECTOR_SIZE; the SHA256 covers
+// the padded image.
 typedef struct __attribute__((packed)) {
     ota_proto_hdr_t hdr;
-    uint8_t new_version_exists; // 0/1
     uint32_t new_ver;
     uint16_t num_sectors;
     uint8_t sha256[OTA_PROTO_SHA256_LEN];
 } ota_proto_version_resp_t;
-static_assert(43 == sizeof(ota_proto_version_resp_t), "ota_proto_version_resp_t is part of the wire format");
+static_assert(42 == sizeof(ota_proto_version_resp_t), "ota_proto_version_resp_t is part of the wire format");
 
 // Fixed part of both DATA_*_LIST_REQ packets; the list follows it.
 typedef struct __attribute__((packed)) {

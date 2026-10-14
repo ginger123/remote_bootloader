@@ -16,6 +16,8 @@ scripts/__pycache__/*
 # Python (server/)
 .venv/
 __pycache__/
+# written by lora_backend.build_image
+server/images/
 
 # OS / editor clutter
 .DS_Store

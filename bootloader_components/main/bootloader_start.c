@@ -8,6 +8,7 @@
  */
 #include <stdbool.h>
 #include <inttypes.h>
+#include <string.h>
 #include "sdkconfig.h"
 #include "esp_log.h"
 #include "esp_rom_sys.h"
@@ -17,6 +18,7 @@
 #include "bootloader_common.h"
 #include "bootloader_hooks.h"
 #include "nv_state.h"
+#include "boot_counter.h"
 
 static const char *TAG = "boot";
 
@@ -26,19 +28,88 @@ typedef enum {
     BOOT_TARGET_OTA_PART = 1,
 } boot_target_t;
 
-// Placeholder: will later decide based on the nv_state (and other conditions).
-static boot_target_t get_boot_target(void)
+#define SHA256_HEX_LEN (NV_STATE_SHA256_LEN * 2)
+
+static void log_sha256(const char *name, const uint8_t sha256[NV_STATE_SHA256_LEN])
 {
+    char hex[SHA256_HEX_LEN + 1] = {0}; // bootloader_sha256_hex_to_str() does not terminate the string
+    esp_err_t err = bootloader_sha256_hex_to_str(hex, sha256, NV_STATE_SHA256_LEN);
+    if (ESP_OK != err) {
+        ESP_LOGE(TAG, "%s sha256: not printable (0x%x)", name, err);
+        return;
+    }
+    ESP_LOGW(TAG, "%s sha256: %s", name, hex);
+}
+
+// Whether the main_app slot holds the image ota_part recorded: total_sectors of it hash to the
+// stored SHA256. A slot ota_part never wrote has an all-zero SHA256 on record and fails here too.
+static bool main_app_is_valid(const bootloader_state_t *bs, const nv_state_t *state)
+{
+    const esp_partition_pos_t *part = &bs->ota[BOOT_TARGET_MAIN_APP];
+    const uint32_t total_sectors = nv_state_get_total_sectors(state);
+    if (total_sectors > part->size / NV_STATE_SECTOR_SIZE) {
+        ESP_LOGE(TAG, "main_app: image larger than the slot");
+        return false;
+    }
+
+    uint8_t calculated_hash[NV_STATE_SHA256_LEN];
+    esp_err_t err = bootloader_sha256_flash_contents(part->offset, total_sectors * NV_STATE_SECTOR_SIZE, calculated_hash);
+    if (ESP_OK != err) {
+        ESP_LOGE(TAG, "main_app: sha256 hashing failed (0x%x)", err);
+        return false;
+    }
+    const uint8_t *stored_hash = nv_state_get_sha256(state);
+    if (0 != memcmp(calculated_hash, stored_hash, sizeof(calculated_hash))) {
+        ESP_LOGW(TAG, "main_app: sha256 mismatch");
+        log_sha256("nv_state", stored_hash);
+        log_sha256("flash   ", calculated_hash);
+        return false;
+    }
+    ESP_LOGI(TAG, "main_app: sha256 ok");
+    return true;
+}
+
+// Counts this boot in the log_append partition. A failure only costs the count: the boot goes on.
+static void count_boot_and_increment(void) {
+    boot_counter_t *counter;
+    esp_err_t err = boot_counter_init(&counter);
+    if (ESP_OK != err) {
+        ESP_LOGW(TAG, "boot counter failed init (0x%x)", err);
+        return;
+    }
+    ESP_LOGI(TAG, "boot count before inc: %" PRIu32, boot_counter_get_count(counter));
+    err = boot_counter_increment(counter);
+    if (ESP_OK != err) {
+        ESP_LOGW(TAG, "boot counter failed increment (0x%x)", err);
+    }
+}
+
+// main_app only when it is the verified image of a finished update, ota_part otherwise.
+// More conditions (boot counter, battery level) are to be added here.
+static boot_target_t get_boot_target(const bootloader_state_t *bs)
+{
+    // Cold boots only: a wake from deep sleep does not get here, so it costs no flash write.
+    count_boot_and_increment();
+
     const nv_state_t *state;
     esp_err_t err = nv_state_load(&state);
-    if (err == ESP_OK) {
-        const uint8_t *sha = nv_state_get_sha256(state);
-        ESP_LOGI(TAG, "nv_state: in_update=%d ver=%" PRIu32 " sector=%" PRIu32 "/%" PRIu32 " sha256=%02x%02x%02x%02x...",
-                 nv_state_is_in_update(state), nv_state_get_ver_number(state),
-                 nv_state_get_sector_num(state), nv_state_get_total_sectors(state),
-                 sha[0], sha[1], sha[2], sha[3]);
-    } else {
+    if (ESP_OK != err) {
         ESP_LOGW(TAG, "nv_state invalid (0x%x)", err);
+        return BOOT_TARGET_OTA_PART;
+    }
+    const uint8_t *sha = nv_state_get_sha256(state);
+    ESP_LOGI(TAG, "nv_state: in_update=%d ver=%" PRIu32 " sector=%" PRIu32 "/%" PRIu32 " sha256=%02x%02x%02x%02x...",
+             nv_state_is_in_update(state), nv_state_get_ver_number(state),
+             nv_state_get_sector_num(state), nv_state_get_total_sectors(state),
+             sha[0], sha[1], sha[2], sha[3]);
+
+    if (nv_state_is_in_update(state)) {
+        ESP_LOGI(TAG, "main_app: in update");
+        return BOOT_TARGET_OTA_PART;
+    }
+    // TODO: add periodic checks here
+    if (main_app_is_valid(bs, state))  {
+        return BOOT_TARGET_MAIN_APP;
     }
     return BOOT_TARGET_OTA_PART;
 }
@@ -160,9 +231,19 @@ static int selected_boot_partition(const bootloader_state_t *bs)
 #endif // CONFIG_BOOTLOADER_APP_TEST
         // Custom boot partition selection.
         // If the selected image fails to load, bootloader_utility_load_boot_image() falls back to the other slot.
-        boot_target_t target = get_boot_target();
-        ESP_LOGI(TAG, "Boot target: %s", target == BOOT_TARGET_OTA_PART ? "ota_part" : "main_app");
+        boot_target_t target = get_boot_target(bs);
+        ESP_LOGI(TAG, "Boot target: %s", BOOT_TARGET_OTA_PART == target ? "ota_part" : "main_app");
         boot_index = target;
+    } else {
+        // A wake from deep sleep goes straight back to main_app, without the SHA256 check (it would
+        // cost time and battery on every wake). This is safe only because main_app is the one app
+        // that sleeps, and it was verified on the boot that started it.
+        // ota_part must therefore NEVER enter deep sleep: its wake would land here and start a
+        // main_app that may be missing, half written or damaged.
+        // otadata is not used: the stock code writes it once, on the first boot, and it would
+        // point at ota_part ever after.
+        ESP_LOGI(TAG, "Boot target: main_app (deep sleep wake)");
+        boot_index = BOOT_TARGET_MAIN_APP;
     }
     return boot_index;
 }

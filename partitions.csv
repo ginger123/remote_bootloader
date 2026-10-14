@@ -8,7 +8,7 @@
 otadata,     data, ota,     0xe000,   0x2000
 ota_part,    app,  ota_1,   0x10000,  0x1E0000
 nvs_ota,     data, nvs,     0x1F0000, 0x5000
-# Temporary name: one 4K sector reserved for future append-only writes.
+# one 4K sector holding the append-only boot counter (boot_counter_format.h).
 log_append,  data, 0x40,    0x1F5000, 0x1000
 nvs,         data, nvs,     0x1F6000, 0x5000
 main_app,    app,  ota_0,   0x200000, 0x200000

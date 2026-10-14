@@ -22,9 +22,8 @@ typedef struct nv_state nv_state_t;
  * @return
  * - ESP_OK: all values were read and are valid.
  * - ESP_ERR_NVS_NOT_INITIALIZED: ota_part hasn't initialized nvs_ota (is_initialized
- *   missing or not 1). The state is invalid and must not be used.
+ *   missing or not NV_STATE_FORMAT_VERSION). The state is invalid and must not be used.
  * - ESP_ERR_INVALID_ARG: out_state is NULL.
- * - ESP_ERR_INVALID_SIZE / ESP_ERR_INVALID_STATE: the stored SHA256 isn't 64 hex chars.
  * - Other: a key is missing / has the wrong type, or nvs_bootloader_read() failed.
  */
 esp_err_t nv_state_load(const nv_state_t **out_state);

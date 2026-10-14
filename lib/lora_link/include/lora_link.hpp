@@ -17,9 +17,13 @@
 #define LORA_LINK_PIN_BUSY  32
 #define LORA_LINK_SPI_HZ    (2000000) //2Mhz
 
-// Israel's licensed ISM band for LoRa is 917-920 MHz. Other modem settings are RadioLib's
-// defaults (BW 125 kHz, SF9, CR 4/7, private sync word, 10 dBm); both sides must match.
+// Israel's licensed ISM band for LoRa is 917-920 MHz. BW and SF are set for speed over range:
+// about 16x faster than RadioLib's defaults (125 kHz, SF9) for about 11 dB less sensitivity.
+// Other modem settings are RadioLib's defaults (CR 4/7, private sync word, 10 dBm); both sides
+// must match.
 #define LORA_LINK_FREQ_MHZ  917.5f
+#define LORA_LINK_BW_KHZ    500.0f
+#define LORA_LINK_SF        7
 
 // Largest LoRa payload the SX1262 supports.
 #define LORA_LINK_MAX_PAYLOAD (255)

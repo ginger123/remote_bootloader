@@ -39,7 +39,7 @@ def respond_loop(device: BackendDevice, abort: bool) -> None:
         if abort:
             response = Abort(packet.device_id, packet.current_ver)
         else:
-            response = VersionResp(packet.device_id, True, TEST_NEW_VER, TEST_NUM_SECTORS, TEST_SHA256)
+            response = VersionResp(packet.device_id, TEST_NEW_VER, TEST_NUM_SECTORS, TEST_SHA256)
         try:
             device.send_lora(ota_protocol.encode(response))
         except DeviceError as exc:
