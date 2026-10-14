@@ -97,6 +97,7 @@ esp_err_t OtaUpdate::attempt(bool *retry, bool *updated)
     if (Decision::UP_TO_DATE == decision) {
         ESP_LOGI(TAG, "ver %" PRIu32 " is up to date", nv_state_.get_ver_number());
         *retry = false;
+        *updated = true;
         return ESP_OK;
     }
     if (Decision::NEW_UPDATE == decision) {

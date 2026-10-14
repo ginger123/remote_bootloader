@@ -1,5 +1,7 @@
 # Applied when an sdkconfig.<env> is generated. Delete that file to regenerate it.
+# ESP-IDF then also applies sdkconfig.defaults.<target> (flash size per board).
 # RadioLib's ESP-IDF HAL requires a 1 kHz tick for accurate delays.
 CONFIG_FREERTOS_HZ=1000
-# Leaves 0x1000-0xCFFF (48K) for the custom bootloader. Must match partitions.csv.
+# Leaves 0x0-0xCFFF (52K) on ESP32-S3, 0x1000-0xCFFF (48K) on ESP32, for the custom
+# bootloader. Must match the partition tables.
 CONFIG_PARTITION_TABLE_OFFSET=0xD000

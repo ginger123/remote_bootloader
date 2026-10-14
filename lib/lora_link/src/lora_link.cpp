@@ -35,7 +35,9 @@ esp_err_t LoraLink::init()
         s_dio1_sem = xSemaphoreCreateBinaryStatic(&s_dio1_sem_buf);
     }
 
-    int16_t state = radio_.begin(LORA_LINK_FREQ_MHZ, LORA_LINK_BW_KHZ, LORA_LINK_SF);
+    int16_t state = radio_.begin(LORA_LINK_FREQ_MHZ, LORA_LINK_BW_KHZ, LORA_LINK_SF, LORA_LINK_CR,
+                                 LORA_LINK_SYNC_WORD, LORA_LINK_POWER_DBM, LORA_LINK_PREAMBLE_LEN,
+                                 LORA_LINK_TCXO_VOLTAGE);
     if (RADIOLIB_ERR_NONE != state) {
         ESP_LOGE(TAG, "radio begin failed, RadioLib code %d", state);
         return ESP_FAIL;
@@ -47,8 +49,8 @@ esp_err_t LoraLink::init()
         return err;
     }
     initialized_ = true;
-    ESP_LOGI(TAG, "SX1262 ready at %.1f MHz, BW %.0f kHz, SF%d", LORA_LINK_FREQ_MHZ, LORA_LINK_BW_KHZ,
-             LORA_LINK_SF);
+    ESP_LOGI(TAG, "SX1262 ready at %.1f MHz, BW %.0f kHz, SF%d, TCXO %.1f V", LORA_LINK_FREQ_MHZ,
+             LORA_LINK_BW_KHZ, LORA_LINK_SF, LORA_LINK_TCXO_VOLTAGE);
     return ESP_OK;
 }
 
