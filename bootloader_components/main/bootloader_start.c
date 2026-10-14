@@ -80,11 +80,13 @@ static bool is_periodic_check_due(void)
     esp_err_t err = boot_counter_init(&counter);
     if (ESP_OK != err) {
         ESP_LOGW(TAG, "boot counter failed init (0x%x)", err);
+        // NOTE! Failiure goes to ota_part. Persistent failure persistently goes to ota_part
         return true;
     }
     err = boot_counter_increment(counter);
     if (ESP_OK != err) {
         ESP_LOGW(TAG, "boot counter failed increment (0x%x)", err);
+        // NOTE! Failiure goes to ota_part. Persistent failure persistently goes to ota_part
         return true;
     }
     const uint32_t count = boot_counter_get_count(counter);
