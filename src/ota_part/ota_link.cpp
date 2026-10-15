@@ -6,6 +6,10 @@
 
 static const char *TAG = "ota_link";
 
+// From the end of our TX to the start of the backend's reply: the backend board's RX poll, the
+// serial hops to the host and back, and the host's own handling.
+#define OTA_LINK_TURNAROUND_MS 1500
+
 // Size of a packet the backend sends, 0 for any other type.
 static size_t rx_packet_size(uint8_t type)
 {
@@ -28,6 +32,11 @@ static size_t rx_packet_size(uint8_t type)
 OtaLink::OtaLink(LoraLink &link, uint16_t device_id)
     : link_(link), device_id_(device_id)
 {
+}
+
+uint32_t OtaLink::reply_timeout_ms(ota_proto_type_t type, uint32_t packets) const
+{
+    return packets * link_.time_on_air_ms(rx_packet_size(type)) + OTA_LINK_TURNAROUND_MS;
 }
 
 void OtaLink::fill_hdr(ota_proto_type_t type)
@@ -140,6 +149,7 @@ esp_err_t OtaLink::receive(ota_proto_packet_t *pkt, uint32_t accept_mask, uint32
             ESP_LOGW(TAG, "dropped type 0x%02x: not expected now", type);
             continue;
         }
+        ESP_LOGI(TAG, "RX type 0x%02x rssi=%.1f dBm snr=%.1f dB", type, link_.last_rssi(), link_.last_snr());
         return ESP_OK;
     }
 }

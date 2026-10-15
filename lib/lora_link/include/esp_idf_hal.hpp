@@ -30,6 +30,7 @@ public:
     RadioLibTime_t millis() override;
     RadioLibTime_t micros() override;
     long pulseIn(uint32_t pin, uint32_t state, RadioLibTime_t timeout) override;
+    void yield() override;
 
     void spiBegin() override;
     void spiBeginTransaction() override;

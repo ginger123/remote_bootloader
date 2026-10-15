@@ -17,8 +17,9 @@ raw_log = logging.getLogger("device.raw")
 
 DEFAULT_BAUDRATE = 115200
 _READ_TIMEOUT_S = 0.1
-# LoRa airtime of a full packet at the default modem settings is well under this.
-DEFAULT_TX_TIMEOUT_S = 5.0
+# Covers the LoRa airtime of the largest packet the backend sends (76-byte DATA: ~5.1 s at SF12 /
+# 125 kHz, CR 4/8, preamble 16) with room to spare. RadioLib gives up on its own after 5x airtime.
+DEFAULT_TX_TIMEOUT_S = 20.0
 
 # ESP_LOGx lines look like "I (1234) tag: message".
 _ESP_LOG_LINE = re.compile(r"^([EWIDV]) \(\d+\) ")

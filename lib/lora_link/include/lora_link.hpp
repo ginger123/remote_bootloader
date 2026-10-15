@@ -40,17 +40,21 @@
 // DIO2 drives the RF switch on both boards; RadioLib's begin() enables that by default.
 #define LORA_LINK_SPI_HZ    (2000000) //2Mhz
 
-// Israel's licensed ISM band for LoRa is 917-920 MHz. BW and SF are set for speed over range:
-// about 16x faster than RadioLib's defaults (125 kHz, SF9) for about 11 dB less sensitivity.
-// The rest are RadioLib's defaults, spelled out because begin() takes the TCXO voltage after
-// them. Both sides must match.
+// Israel's licensed ISM band for LoRa is 917-920 MHz. Set for range over speed (long-range test):
+// SF12 / 125 kHz is the most sensitive setting the SX1262 has at this BW, about 17.5 dB better
+// than SF7 / 500 kHz but about 100x slower (a 76-byte DATA packet is ~5 s on air). CR 4/8 and a
+// 16-symbol preamble add a little robustness at low SNR. RadioLib turns LDRO on by itself for
+// symbols this long. Timeouts derive from LoraLink::time_on_air_ms(). Both sides must match.
 #define LORA_LINK_FREQ_MHZ  917.5f
-#define LORA_LINK_BW_KHZ    500.0f
-#define LORA_LINK_SF        7
-#define LORA_LINK_CR        7  // 4/7
+#define LORA_LINK_BW_KHZ    125.0f
+#define LORA_LINK_SF        12
+#define LORA_LINK_CR        8  // 4/8
 #define LORA_LINK_SYNC_WORD RADIOLIB_SX126X_SYNC_WORD_PRIVATE
-#define LORA_LINK_POWER_DBM 10
-#define LORA_LINK_PREAMBLE_LEN 8
+// Low enough for RadioLib's 60 mA PA current limit; above ~17 dBm call setCurrentLimit(140) too.
+#define LORA_LINK_POWER_DBM 12
+#define LORA_LINK_PREAMBLE_LEN 16
+// About 2 dB more RX sensitivity for about 2 mA more RX current.
+#define LORA_LINK_RX_BOOSTED_GAIN true
 
 // Largest LoRa payload the SX1262 supports.
 #define LORA_LINK_MAX_PAYLOAD (255)
@@ -95,6 +99,9 @@ public:
 
     /** SNR (dB) of the last received packet. */
     float last_snr() const { return last_snr_; }
+
+    /** Time on air (ms, rounded up) of a len-byte packet with the current modem settings. */
+    uint32_t time_on_air_ms(size_t len);
 
 private:
     esp_err_t start_receive();

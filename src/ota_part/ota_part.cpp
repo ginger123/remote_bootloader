@@ -34,7 +34,8 @@ static const char *TAG = "ota_part";
 
 // LoRa ping test: send "PING <n>", expect "PONG <n>" from the backend board.
 #define LORA_PING_PERIOD_MS  2000
-#define LORA_PONG_TIMEOUT_MS 1000
+// Added to the PONG's time on air: the backend's RX poll, serial hops and host handling.
+#define LORA_PONG_TURNAROUND_MS 1500
 #define LORA_MSG_MAX         32
 
 static esp_err_t init_nv_state(NvState &nv_state)
@@ -72,7 +73,8 @@ static void lora_ping_loop(LoraLink &link)
 		}
 
 		snprintf(expected, sizeof(expected), "PONG %" PRIu32, seq);
-		TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(LORA_PONG_TIMEOUT_MS);
+		const uint32_t pong_timeout_ms = link.time_on_air_ms(strlen(expected)) + LORA_PONG_TURNAROUND_MS;
+		TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(pong_timeout_ms);
 		bool got_pong = false;
 		while ((ESP_OK == err) && !got_pong) {
 			TickType_t now = xTaskGetTickCount();

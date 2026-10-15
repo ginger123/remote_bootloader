@@ -25,12 +25,11 @@ static const char *TAG = "ota_update";
 #define OTA_UPDATE_RETRY_DELAY_MS     5000
 
 #define OTA_UPDATE_VERSION_REQ_PERIOD_MS   5000
-#define OTA_UPDATE_VERSION_RESP_TIMEOUT_MS 2000
-// Longest silence inside a DATA burst. One DATA packet is about 45 ms on air with the modem
-// settings of LoraLink, so this covers many lost packets in a row.
-#define OTA_UPDATE_DATA_TIMEOUT_MS         3000
-#define OTA_UPDATE_HASH_RESP_TIMEOUT_MS    3000
-#define OTA_UPDATE_COMPLETE_ACK_TIMEOUT_MS 3000
+// Reply timeouts follow the modem settings (OtaLink::reply_timeout_ms()), from ~50 ms per packet
+// at SF7 / 500 kHz to ~5 s at SF12 / 125 kHz. Inside a DATA burst the wait covers this many lost
+// packets in a row; a short wait would also send the next request while the backend is still
+// sending, and the half-duplex link would lose it.
+#define OTA_UPDATE_DATA_LOST_TOLERATED     3
 #define OTA_UPDATE_DATA_LOG_PERIOD         16 // blocks between two progress logs
 
 #define OTA_UPDATE_RECEIVED_BYTES_PER_SECTOR (OTA_PROTO_BLOCKS_PER_SECTOR / OTA_UPDATE_BITS_PER_BYTE)
@@ -257,7 +256,8 @@ esp_err_t OtaUpdate::get_version(ota_proto_version_resp_t *resp)
             ESP_LOGE(TAG, "TX VERSION_REQ failed: %s", esp_err_to_name(err));
         } else {
             ESP_LOGI(TAG, "TX VERSION_REQ current_ver=%" PRIu32, current_ver);
-            err = receive(OTA_LINK_TYPE_BIT(OTA_PROTO_TYPE_VERSION_RESP), OTA_UPDATE_VERSION_RESP_TIMEOUT_MS);
+            err = receive(OTA_LINK_TYPE_BIT(OTA_PROTO_TYPE_VERSION_RESP),
+                          ota_.reply_timeout_ms(OTA_PROTO_TYPE_VERSION_RESP, 1));
             if (ESP_OK == err) {
                 *resp = pkt_.version_resp;
                 ESP_LOGI(TAG, "RX VERSION_RESP new_ver=%" PRIu32 " num_sectors=%u sha256=%02x%02x%02x%02x...",
@@ -376,7 +376,8 @@ esp_err_t OtaUpdate::request_missing(uint32_t ver, uint32_t first_block, uint32_
 esp_err_t OtaUpdate::receive_burst(uint32_t ver, uint32_t first_block, uint32_t num_blocks, uint32_t *missing)
 {
     while (*missing > 0) {
-        esp_err_t err = receive(OTA_LINK_TYPE_BIT(OTA_PROTO_TYPE_DATA), OTA_UPDATE_DATA_TIMEOUT_MS);
+        esp_err_t err = receive(OTA_LINK_TYPE_BIT(OTA_PROTO_TYPE_DATA),
+                                ota_.reply_timeout_ms(OTA_PROTO_TYPE_DATA, OTA_UPDATE_DATA_LOST_TOLERATED));
         if (ESP_ERR_TIMEOUT == err) {
             ESP_LOGW(TAG, "DATA burst ended, %" PRIu32 " of %" PRIu32 " blocks missing", *missing, num_blocks);
             break;
@@ -411,7 +412,8 @@ esp_err_t OtaUpdate::fetch_crc(uint32_t ver, uint16_t sector_start, uint16_t sec
 {
     for (int i = 0; i < OTA_UPDATE_REQ_RETRIES; i++) {
         ESP_RETURN_ON_ERROR(ota_.send_sector_hash_req(ver, sector_start, sector_end), TAG, "TX SECTOR_HASH_REQ failed");
-        esp_err_t err = receive(OTA_LINK_TYPE_BIT(OTA_PROTO_TYPE_SECTOR_HASH_RESP), OTA_UPDATE_HASH_RESP_TIMEOUT_MS);
+        esp_err_t err = receive(OTA_LINK_TYPE_BIT(OTA_PROTO_TYPE_SECTOR_HASH_RESP),
+                                ota_.reply_timeout_ms(OTA_PROTO_TYPE_SECTOR_HASH_RESP, 1));
         if (ESP_ERR_TIMEOUT == err) {
             ESP_LOGW(TAG, "no SECTOR_HASH_RESP for sectors [%u, %u)", (unsigned)sector_start, (unsigned)sector_end);
             continue;
@@ -523,7 +525,8 @@ void OtaUpdate::send_complete(uint32_t ver, ota_proto_status_t status)
             return;
         }
         ESP_LOGI(TAG, "TX UPDATE_COMPLETE ver=%" PRIu32 " status=%d", ver, (int)status);
-        err = receive(OTA_LINK_TYPE_BIT(OTA_PROTO_TYPE_UPDATE_COMPLETE_ACK), OTA_UPDATE_COMPLETE_ACK_TIMEOUT_MS);
+        err = receive(OTA_LINK_TYPE_BIT(OTA_PROTO_TYPE_UPDATE_COMPLETE_ACK),
+                      ota_.reply_timeout_ms(OTA_PROTO_TYPE_UPDATE_COMPLETE_ACK, 1));
         if (ESP_OK == err) {
             ESP_LOGI(TAG, "RX UPDATE_COMPLETE_ACK ver=%" PRIu32 " status=%u",
                      (uint32_t)pkt_.update_complete.ver, (unsigned)pkt_.update_complete.status);

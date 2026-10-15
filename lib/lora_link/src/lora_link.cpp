@@ -42,6 +42,11 @@ esp_err_t LoraLink::init()
         ESP_LOGE(TAG, "radio begin failed, RadioLib code %d", state);
         return ESP_FAIL;
     }
+    state = radio_.setRxBoostedGainMode(LORA_LINK_RX_BOOSTED_GAIN);
+    if (RADIOLIB_ERR_NONE != state) {
+        ESP_LOGE(TAG, "setRxBoostedGainMode failed, RadioLib code %d", state);
+        return ESP_FAIL;
+    }
     radio_.setPacketReceivedAction(on_dio1);
 
     esp_err_t err = start_receive();
@@ -49,9 +54,16 @@ esp_err_t LoraLink::init()
         return err;
     }
     initialized_ = true;
-    ESP_LOGI(TAG, "SX1262 ready at %.1f MHz, BW %.0f kHz, SF%d, TCXO %.1f V", LORA_LINK_FREQ_MHZ,
-             LORA_LINK_BW_KHZ, LORA_LINK_SF, LORA_LINK_TCXO_VOLTAGE);
+    ESP_LOGI(TAG, "SX1262 ready at %.1f MHz, BW %.0f kHz, SF%d, CR 4/%d, preamble %d, %d dBm, boosted RX %d, "
+             "TCXO %.1f V", LORA_LINK_FREQ_MHZ, LORA_LINK_BW_KHZ, LORA_LINK_SF, LORA_LINK_CR,
+             LORA_LINK_PREAMBLE_LEN, LORA_LINK_POWER_DBM, (int)LORA_LINK_RX_BOOSTED_GAIN, LORA_LINK_TCXO_VOLTAGE);
     return ESP_OK;
+}
+
+uint32_t LoraLink::time_on_air_ms(size_t len)
+{
+    // RadioLib returns microseconds.
+    return (uint32_t)((radio_.getTimeOnAir(len) + 999) / 1000);
 }
 
 esp_err_t LoraLink::start_receive()

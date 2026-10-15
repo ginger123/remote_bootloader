@@ -51,6 +51,12 @@ public:
      */
     esp_err_t receive(ota_proto_packet_t *pkt, uint32_t accept_mask, uint32_t timeout_ms);
 
+    /**
+     * Timeout for receive() that fits the modem settings: the time on air of packets packets of
+     * the backend's type, plus the backend's turnaround (OTA_LINK_TURNAROUND_MS).
+     */
+    uint32_t reply_timeout_ms(ota_proto_type_t type, uint32_t packets) const;
+
 private:
     void fill_hdr(ota_proto_type_t type);
 

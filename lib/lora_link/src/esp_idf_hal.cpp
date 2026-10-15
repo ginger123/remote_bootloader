@@ -135,6 +135,13 @@ long EspIdfHal::pulseIn(uint32_t pin, uint32_t state, RadioLibTime_t timeout)
     return static_cast<long>(micros() - start);
 }
 
+// RadioLib calls this while it busy-waits for TX done. RadioLib's default does nothing, so a
+// long packet (seconds at SF12) would starve the idle task and trip the task watchdog.
+void EspIdfHal::yield()
+{
+    vTaskDelay(1);
+}
+
 void EspIdfHal::spiBegin()
 {
     if (nullptr != device_) {
