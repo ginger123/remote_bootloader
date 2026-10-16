@@ -16,7 +16,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .ota_protocol import BLOCK_SIZE, SECTOR_SIZE
+from .ota_protocol import BLOCK_SIZE, MAX_IMAGE_SIZE, SECTOR_SIZE
 from .ota_responder import pad_to_sectors
 
 PROJECT_DIR = Path(__file__).resolve().parents[2]
@@ -25,6 +25,24 @@ FIRMWARE = PROJECT_DIR / ".pio" / "build" / PIO_ENV / "firmware.bin"
 DEFAULT_OUT = PROJECT_DIR / "server" / "images" / "main_app.bin"
 # First byte of every ESP-IDF app image (ESP_IMAGE_HEADER_MAGIC).
 ESP_IMAGE_MAGIC = 0xE9
+# Size of the main_app partition in partitions.csv (the 8 MB Heltec V3 layout).
+# TODO: allow overriding the size limit (other partition tables, e.g. partitions_4mb.csv).
+MAIN_APP_PARTITION_SIZE = 0x600000
+# The OTA protocol caps the image too; the image must fit both.
+MAX_APP_IMAGE_SIZE = min(MAIN_APP_PARTITION_SIZE, MAX_IMAGE_SIZE)
+
+
+def to_ota_image(firmware: bytes) -> bytes:
+    """The image the front unit is sent for an app's firmware.bin: padded with 0xFF to whole sectors.
+
+    Raises ValueError if firmware is not an ESP-IDF app image or does not fit main_app.
+    """
+    if 0 == len(firmware) or ESP_IMAGE_MAGIC != firmware[0]:
+        raise ValueError("not an ESP-IDF app image")
+    image = pad_to_sectors(firmware)
+    if len(image) > MAX_APP_IMAGE_SIZE:
+        raise ValueError(f"image of {len(image)} bytes exceeds the {MAX_APP_IMAGE_SIZE}-byte limit")
+    return image
 
 
 def find_pio() -> str:
@@ -51,9 +69,10 @@ def main() -> None:
         sys.exit(f"{FIRMWARE} not found, build {PIO_ENV} first")
 
     firmware = FIRMWARE.read_bytes()
-    if 0 == len(firmware) or ESP_IMAGE_MAGIC != firmware[0]:
-        sys.exit(f"{FIRMWARE} is not an ESP-IDF app image")
-    image = pad_to_sectors(firmware)
+    try:
+        image = to_ota_image(firmware)
+    except ValueError as exc:
+        sys.exit(f"{FIRMWARE}: {exc}")
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_bytes(image)

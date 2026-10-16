@@ -13,6 +13,7 @@ import hashlib
 import logging
 import os
 import random
+import time
 import zlib
 from pathlib import Path
 
@@ -53,23 +54,39 @@ def pad_to_sectors(image: bytes) -> bytes:
 class OtaResponder:
     """Decides the replies to the front unit's packets. No I/O here."""
 
-    def __init__(self, image: bytes, ver: int | None = None) -> None:
-        """ver is the version of the image. None makes it one ahead of whoever asks."""
+    def __init__(self, image: bytes, ver: int | None = None, device_id: int | None = None) -> None:
+        """ver is the version of the image. None makes it one ahead of whoever asks.
+
+        device_id: answer only this front unit. None answers every front unit.
+        """
         if 0 == len(image) or 0 != len(image) % SECTOR_SIZE:
             raise ValueError(f"image of {len(image)} bytes is not whole {SECTOR_SIZE}-byte sectors")
         self.image = image
         self.ver = ver
+        self.device_id = device_id
         self.num_sectors = len(image) // SECTOR_SIZE
         self.num_blocks = len(image) // BLOCK_SIZE
         self.sha256 = hashlib.sha256(image).digest()
+        # Set once a VERSION_RESP was sent, i.e. an update may be in progress.
+        self.offered = False
+        # The last UPDATE_COMPLETE that was acked.
+        self.completed: UpdateComplete | None = None
+        self._ignored_ids: set[int] = set()
 
     def handle(self, packet: Packet) -> list[Packet]:
         """Replies to one received packet, in the order they are to be sent."""
+        if self.device_id is not None and packet.device_id != self.device_id:
+            # Logged once per id: an ignored front unit keeps asking.
+            if packet.device_id not in self._ignored_ids:
+                self._ignored_ids.add(packet.device_id)
+                log.info("ignoring front unit %d, only %d is answered", packet.device_id, self.device_id)
+            return []
         # TODO: responde via a registry with handlers for each packet type
         if isinstance(packet, VersionReq):
             # Without a fixed version: always one ahead of the front unit, so every request finds
             # a new version. The front unit decides what to do with the offer.
             new_ver = (packet.current_ver + 1) & 0xFFFFFFFF if self.ver is None else self.ver
+            self.offered = True
             return [VersionResp(packet.device_id, new_ver, self.num_sectors, self.sha256)]
         if isinstance(packet, (DataSingleListReq, DataRangeListReq, SectorHashReq)) and not self._has_version(packet.ver):
             log.warning("ver %d is not the %d of the image in %s", packet.ver, self.ver, packet)
@@ -88,6 +105,7 @@ class OtaResponder:
         if isinstance(packet, UpdateComplete) and not isinstance(packet, UpdateCompleteAck):
             if Status.REFUSED_DOWNGRADE == packet.status:
                 log.warning("front unit %d refused the downgrade to ver %d", packet.device_id, packet.ver)
+            self.completed = packet
             return [UpdateCompleteAck(packet.device_id, packet.ver, packet.status)]
         return []
 
@@ -113,8 +131,18 @@ class OtaResponder:
         return [SectorHashResp(request.device_id, request.ver, request.sector_start, request.sector_end, crc32)]
 
 
-def respond_loop(device: BackendDevice, responder: OtaResponder) -> None:
+def respond_loop(device: BackendDevice, responder: OtaResponder, until_complete: bool = False,
+                 timeout: float | None = None) -> UpdateComplete | None:
+    """Answers the front unit's packets, forever by default.
+
+    until_complete: return the UPDATE_COMPLETE (any status) once its ACK is sent.
+    timeout: return None if no VERSION_REQ was answered within this many seconds. None waits forever.
+    """
+    deadline = None if timeout is None else time.monotonic() + timeout
     while True:
+        # wait for timeout only while device hasn't responded - once it has there's no timeout
+        if deadline is not None and (not responder.offered) and time.monotonic() >= deadline:
+            return None
         lora_packet = device.recv_lora(timeout=RX_WAIT_S)
         if lora_packet is None:
             log.info("waiting for a request...")
@@ -137,6 +165,10 @@ def respond_loop(device: BackendDevice, responder: OtaResponder) -> None:
                 log.info("TX %s", response)
             elif 0 == (index + 1) % DATA_LOG_PERIOD or index + 1 == len(responses):
                 log.info("TX DATA %d/%d", index + 1, len(responses))
+        else:
+            # Only once the ACK went out: otherwise the front unit repeats UPDATE_COMPLETE.
+            if until_complete and isinstance(packet, UpdateComplete) and responder.completed is packet:
+                return packet
 
 
 def main() -> None:
@@ -148,6 +180,7 @@ def main() -> None:
                         "every VERSION_REQ is answered with a version one above the front unit's")
     parser.add_argument("--image", type=Path, help="serve this file (e.g. main_app's firmware.bin), padded to "
                         "whole sectors, instead of a random image")
+    parser.add_argument("--device-id", type=int, help="answer only this front unit; without it every one")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)-7s %(name)s: %(message)s")
@@ -161,7 +194,7 @@ def main() -> None:
     else:
         log.info("random no seed")
         image = random.Random(args.seed).randbytes(image_size)
-    responder = OtaResponder(image, args.ver)
+    responder = OtaResponder(image, args.ver, args.device_id)
     log.info("image: %d sectors, %d blocks, crc32=0x%08x sha256=%s...", responder.num_sectors,
              responder.num_blocks, zlib.crc32(image), responder.sha256[:4].hex())
     with BackendDevice(args.port, args.baud) as device:

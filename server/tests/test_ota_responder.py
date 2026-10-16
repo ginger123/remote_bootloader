@@ -4,7 +4,8 @@ import unittest
 import zlib
 
 from lora_backend import ota_protocol as ota
-from lora_backend.ota_responder import NUM_SECTORS, OtaResponder, pad_to_sectors
+from lora_backend.ota_responder import NUM_SECTORS, OtaResponder, pad_to_sectors, respond_loop
+from lora_backend.protocol import LoraPacket
 
 DEVICE_ID = 1
 VER = 8
@@ -103,9 +104,64 @@ class OtaResponderTest(unittest.TestCase):
         (resp,) = self.responder.handle(ota.UpdateComplete(DEVICE_ID, VER, ota.Status.REFUSED_DOWNGRADE))
         self.assertEqual(resp, ota.UpdateCompleteAck(DEVICE_ID, VER, ota.Status.REFUSED_DOWNGRADE))
 
+    def test_update_complete_is_recorded(self) -> None:
+        self.assertIsNone(self.responder.completed)
+        packet = ota.UpdateComplete(DEVICE_ID, VER, ota.Status.OK)
+        self.responder.handle(packet)
+        self.assertEqual(self.responder.completed, packet)
+
+    def test_version_req_marks_offered(self) -> None:
+        self.assertFalse(self.responder.offered)
+        self.responder.handle(ota.VersionReq(DEVICE_ID, 0))
+        self.assertTrue(self.responder.offered)
+
+    def test_only_the_given_device_id_is_answered(self) -> None:
+        responder = OtaResponder(IMAGE, device_id=DEVICE_ID)
+        other = DEVICE_ID + 1
+        for packet in (ota.VersionReq(other, 0), ota.DataSingleListReq(other, VER, (0,)),
+                       ota.SectorHashReq(other, VER, 0, 1), ota.UpdateComplete(other, VER, ota.Status.OK)):
+            self.assertEqual(responder.handle(packet), [])
+        self.assertFalse(responder.offered)
+        self.assertIsNone(responder.completed)
+        (resp,) = responder.handle(ota.VersionReq(DEVICE_ID, 0))
+        self.assertIsInstance(resp, ota.VersionResp)
+
+    def test_without_device_id_every_front_unit_is_answered(self) -> None:
+        for device_id in (0, DEVICE_ID, 0xFFFF):
+            (resp,) = self.responder.handle(ota.VersionReq(device_id, 0))
+            self.assertEqual(resp.device_id, device_id)
+
     def test_backend_packets_get_no_reply(self) -> None:
         for packet in (ota.UpdateCompleteAck(DEVICE_ID, VER, ota.Status.OK), ota.Abort(DEVICE_ID, VER)):
             self.assertEqual(self.responder.handle(packet), [])
+
+
+class FakeDevice:
+    """Hands out the given packets, then nothing; records what is sent."""
+
+    def __init__(self, packets: list[ota.Packet]) -> None:
+        self.rx = [LoraPacket(ota.encode(p), -50.0, 10.0) for p in packets]
+        self.tx: list[ota.Packet] = []
+
+    def recv_lora(self, timeout: float | None = None) -> LoraPacket | None:
+        return self.rx.pop(0) if self.rx else None
+
+    def send_lora(self, payload: bytes) -> None:
+        self.tx.append(ota.decode(payload))
+
+
+class RespondLoopTest(unittest.TestCase):
+    def test_returns_once_update_complete_is_acked(self) -> None:
+        complete = ota.UpdateComplete(DEVICE_ID, 1, ota.Status.OK)
+        device = FakeDevice([ota.VersionReq(DEVICE_ID, 0), complete])
+        self.assertEqual(respond_loop(device, OtaResponder(IMAGE), until_complete=True), complete)
+        self.assertEqual(device.tx[-1], ota.UpdateCompleteAck(DEVICE_ID, 1, ota.Status.OK))
+
+    def test_timeout_without_a_request(self) -> None:
+        device = FakeDevice([ota.VersionReq(DEVICE_ID + 1, 0)])
+        responder = OtaResponder(IMAGE, device_id=DEVICE_ID)
+        self.assertIsNone(respond_loop(device, responder, until_complete=True, timeout=0))
+        self.assertEqual(device.tx, [])
 
 
 if __name__ == "__main__":

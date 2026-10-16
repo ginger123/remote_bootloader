@@ -3,6 +3,9 @@
 Host side of the backend board. The board is a serial <-> LoRa bridge
 (`src/backend/`); everything that decides what to send lives here.
 
+App developers uploading over LoRa from PlatformIO: see [DEV_UPLOAD.md](DEV_UPLOAD.md)
+(`pio run -e main_app_lora -t upload` is the example in this repo).
+
 ## Setup
 
 Python 3.10+. The only third-party dependency is `pyserial`.
@@ -49,6 +52,7 @@ bootable and `ota_part` runs again.
 - `--image FILE`: serve this file, padded with 0xFF to whole sectors, instead of the random image.
   With the `main_app` image the front unit ends up running `main_app` (about 40 sectors, half an
   hour).
+- `--device-id N`: answer only front unit `N`.
 
 To build `main_app` and get that image file (the app image only, without the bootloader and the
 partition table a build also produces):
@@ -79,4 +83,6 @@ python -m unittest
 | `lora_backend/version_responder.py` | OTA packet test: answers `VERSION_REQ` with a fixed `VERSION_RESP`, or `ABORT` with `--abort` |
 | `lora_backend/ota_responder.py` | OTA test backend: serves a random 7-sector image or an image file (version, data, sector hash, update complete) |
 | `lora_backend/build_image.py` | Example: builds `main_app` and writes its image, padded to whole sectors, for `ota_responder --image` |
+| `lora_backend/dev_upload.py` | PlatformIO upload command: serves one firmware.bin, exits on `UPDATE_COMPLETE` (see `DEV_UPLOAD.md`) |
+| `pyproject.toml` | Makes `server/` pip-installable (into PlatformIO's Python for `dev_upload`) |
 | `tests/` | Unit tests of both protocols and of the OTA responder (no hardware) |
