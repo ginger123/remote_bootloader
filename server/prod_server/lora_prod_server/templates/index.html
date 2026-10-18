@@ -36,7 +36,7 @@
         <thead>
           <tr>
             <th>device_id</th><th>Last seen</th><th>Last packet</th><th>Running ver</th><th>Last update</th>
-            <th>Assigned image</th><th>Ver</th><th>Sectors</th>
+            <th>Assigned firmware</th><th>Ver</th><th>Sectors</th>
           </tr>
         </thead>
         <tbody>
@@ -75,6 +75,11 @@
     <div class="card-header fw-semibold">Assign an image</div>
     <div class="card-body">
       <form method="post" action="{{ url_for('upload') }}" enctype="multipart/form-data" class="row g-3 align-items-end">
+        <div class="col-md-3">
+          <label for="name" class="form-label">Name</label>
+          <input id="name" name="name" type="text" maxlength="{{ max_name_len }}" required class="form-control"
+                 placeholder="e.g. sensor fw 1.2">
+        </div>
         <div class="col-sm-6 col-md-2">
           <label for="device_id" class="form-label">device_id</label>
           <input id="device_id" name="device_id" type="number" min="0" max="{{ max_device_id }}" required
@@ -84,7 +89,7 @@
           <label for="ver" class="form-label">Version</label>
           <input id="ver" name="ver" type="number" min="0" max="{{ max_ver }}" required class="form-control">
         </div>
-        <div class="col-md-6">
+        <div class="col-md-3">
           <label for="file" class="form-label">firmware.bin</label>
           <input id="file" name="file" type="file" accept=".bin" required class="form-control">
         </div>

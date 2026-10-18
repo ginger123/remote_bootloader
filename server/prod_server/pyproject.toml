@@ -17,4 +17,4 @@ lora-prod-server = "lora_prod_server.__main__:main"
 packages = ["lora_prod_server"]
 
 [tool.setuptools.package-data]
-lora_prod_server = ["templates/*.html", "static/*.css"]
+lora_prod_server = ["templates/*.html", "static/*.css", "schema.sql"]

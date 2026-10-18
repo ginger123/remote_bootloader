@@ -10,6 +10,7 @@ from lora_backend.build_image import MAX_APP_IMAGE_SIZE
 from lora_backend.ota_protocol import Status
 
 from .serving import ResponderRouter
+from .store import FIRMWARE_NAME_MAX_LEN
 
 # Room for the multipart headers and the other form fields around the file.
 UPLOAD_OVERHEAD = 64 * 1024
@@ -48,18 +49,22 @@ def create_app(router: ResponderRouter, link) -> Flask:
     app.secret_key = os.urandom(16)
 
     def assign_from_request(device_id: int) -> str:
-        """Assigns the uploaded file; returns its name. Raises ValueError on bad input."""
+        """Assigns the uploaded file under the name given in the form; returns it. Raises ValueError on bad input."""
         upload = request.files.get("file")
         if upload is None or "" == upload.filename:
             raise ValueError("no file uploaded")
+        name = (request.form.get("name") or "").strip()
+        if not 1 <= len(name) <= FIRMWARE_NAME_MAX_LEN:
+            raise ValueError(f"name must be 1..{FIRMWARE_NAME_MAX_LEN} characters")
         ver = _parse_int(request.form.get("ver"), "ver", MAX_U32)
-        router.assign(device_id, upload.read(), ver, upload.filename)
-        return upload.filename
+        router.assign(device_id, upload.read(), ver, name)
+        return name
 
     @app.get("/")
     def index():
         return render_template("index.html", link=link.status(), devices=router.snapshot(), ago=_ago,
-                                      status_name=_status_name, max_ver=MAX_U32, max_device_id=MAX_DEVICE_ID)
+                               status_name=_status_name, max_ver=MAX_U32, max_device_id=MAX_DEVICE_ID,
+                               max_name_len=FIRMWARE_NAME_MAX_LEN)
 
     @app.post("/upload")
     def upload():

@@ -19,10 +19,13 @@ class AppTest(unittest.TestCase):
         self.router = ResponderRouter()
         self.client = create_app(self.router, FakeLink()).test_client()
 
-    def upload(self, device_id: int, data: bytes = FIRMWARE, ver: str | None = "5"):
+    def upload(self, device_id: int, data: bytes = FIRMWARE, ver: str | None = "5",
+               name: str | None = "sensor fw"):
         form = {"file": (io.BytesIO(data), "fw.bin")}
         if ver is not None:
             form["ver"] = ver
+        if name is not None:
+            form["name"] = name
         return self.client.post(f"/api/devices/{device_id}/image", data=form)
 
     def test_status(self) -> None:
@@ -36,11 +39,12 @@ class AppTest(unittest.TestCase):
         self.assertEqual(resp.status_code, 201)
         self.assertEqual(resp.get_json()["image"]["ver"], 5)
         image = self.client.get("/api/status").get_json()["devices"]["4"]["image"]
-        self.assertEqual((image["name"], image["ver"], image["num_sectors"]), ("fw.bin", 5, 1))
+        self.assertEqual((image["name"], image["ver"], image["num_sectors"]), ("sensor fw", 5, 1))
 
     def test_bad_uploads_are_rejected(self) -> None:
         for resp in (self.upload(4, ver=None), self.upload(4, ver="x"), self.upload(4, ver="-1"),
-                     self.upload(4, data=b"\x00" * 100), self.upload(0x10000)):
+                     self.upload(4, data=b"\x00" * 100), self.upload(0x10000),
+                     self.upload(4, name=None), self.upload(4, name="  "), self.upload(4, name="x" * 65)):
             self.assertEqual(resp.status_code, 400)
             self.assertIn("error", resp.get_json())
         self.assertEqual(self.router.snapshot(), {})
@@ -53,7 +57,7 @@ class AppTest(unittest.TestCase):
     def test_page_and_form(self) -> None:
         self.router.handle(ota.VersionReq(3, 1))
         self.assertIn(b"<td>3</td>", self.client.get("/").data)
-        resp = self.client.post("/upload", data={"device_id": "3", "ver": "2",
+        resp = self.client.post("/upload", data={"device_id": "3", "ver": "2", "name": "sensor fw",
                                                  "file": (io.BytesIO(FIRMWARE), "fw.bin")})
         self.assertEqual(resp.status_code, 302)
         self.assertEqual(self.router.snapshot()[3]["image"]["ver"], 2)

@@ -28,15 +28,28 @@ Open http://127.0.0.1:5000. Reset a front unit so it asks; it appears under Devi
 | Method | Path | |
 |---|---|---|
 | GET | `/api/status` | Backend link status and every seen or assigned device |
-| POST | `/api/devices/<id>/image` | Multipart `file` (firmware.bin) + `ver`: serve it to device `<id>` |
+| POST | `/api/devices/<id>/image` | Multipart `file` (firmware.bin) + `ver` + `name`: serve it to device `<id>` |
 | DELETE | `/api/devices/<id>/image` | Stop serving device `<id>` |
 
 For `POST`'ing a new image run
 ```sh
-curl -F file=@.pio/build/main_app/firmware.bin -F ver=2 http://127.0.0.1:5000/api/devices/1/image
+curl -F file=@.pio/build/main_app/firmware.bin -F ver=2 -F "name=sensor fw" http://127.0.0.1:5000/api/devices/1/image
 ```
 
-Assignments are in memory only for now (lost on restart). Devices without an image get no reply.
+Devices without an image get no reply.
+
+## Database
+
+Everything that must survive a restart is in one SQLite file, `lora_prod_server.db` in the current
+directory (`--db` to change it); the schema is `lora_prod_server/schema.sql`:
+
+- `firmwares`: every uploaded firmware.bin, with its name and sha256. Never changed or deleted by the server.
+- `assignments`: which firmware and version each device is served now.
+- `devices`: the latest state of each front unit (last seen, running version, last update status).
+- `device_events`: append-only history of version changes, update results and (un)assignments.
+
+Each change is one transaction and is committed before the server acts on it, so the file never holds
+half of an upload. Back it up while the server runs with `sqlite3 lora_prod_server.db ".backup copy.db"`.
 
 ## Tests
 
