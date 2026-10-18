@@ -1,10 +1,13 @@
 # server
 
-Host side of the backend board. The board is a serial <-> LoRa bridge
-(`src/backend/`); everything that decides what to send lives here.
+Host side of the OTA platform. The esp32 which is connected to the server is a serial <-> LoRa bridge
+called the backend (`src/backend/`); it's a "dumb" component and only the server that runs on the computer decides
+what to actually send.
 
-App developers uploading over LoRa from PlatformIO: see [DEV_UPLOAD.md](DEV_UPLOAD.md)
+For development: uploading over LoRa from PlatformIO: see [DEV_UPLOAD.md](DEV_UPLOAD.md)
 (`pio run -e main_app_lora -t upload` is the example in this repo).
+
+For production server (one backend, many front units, web UI): see [prod_server/README.md](prod_server/README.md).
 
 ## Setup
 

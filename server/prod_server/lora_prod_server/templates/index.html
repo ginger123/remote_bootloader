@@ -1,0 +1,38 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>LoRa OTA server</title>
+<style>
+body { font-family: sans-serif; margin: 2em; }
+table { border-collapse: collapse; }
+td, th { border: 1px solid #ccc; padding: 4px 8px; text-align: left; }
+.error { color: #b00; }
+</style></head><body>
+<h1>LoRa OTA server</h1>
+<p>Backend board on {{ link.port }}:
+{% if link.connected %}connected{% else %}<span class="error">not connected {{ link.error or "" }}</span>{% endif %}</p>
+{% for message in get_flashed_messages() %}<p class="error">{{ message }}</p>{% endfor %}
+
+<h2>Devices</h2>
+<table>
+<tr><th>device_id</th><th>last seen</th><th>last packet</th><th>running ver</th><th>last update</th>
+<th>assigned image</th><th>ver</th><th>sectors</th></tr>
+{% for device_id, device in devices.items() %}
+<tr><td>{{ device_id }}</td>
+{% if device.seen %}<td>{{ ago(device.seen.last_seen) }}</td><td>{{ device.seen.last_packet }}</td>
+<td>{{ device.seen.current_ver if device.seen.current_ver is not none else "" }}</td>
+<td>{{ status_name(device.seen.last_status) }}</td>
+{% else %}<td colspan="4">not seen yet</td>{% endif %}
+{% if device.image %}<td>{{ device.image.name }}</td><td>{{ device.image.ver }}</td><td>{{ device.image.num_sectors }}</td>
+{% else %}<td colspan="3">none</td>{% endif %}</tr>
+{% else %}
+<tr><td colspan="8">No device has asked yet. Reset a front unit to make it ask.</td></tr>
+{% endfor %}
+</table>
+
+<h2>Assign an image</h2>
+<form method="post" action="{{ url_for('upload') }}" enctype="multipart/form-data">
+<p>device_id <input name="device_id" type="number" min="0" max="{{ max_device_id }}" required>
+ver <input name="ver" type="number" min="0" max="{{ max_ver }}" required>
+firmware.bin <input name="file" type="file" required>
+<button type="submit">Assign</button></p>
+</form>
+</body></html>

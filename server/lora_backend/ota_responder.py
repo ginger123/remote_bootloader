@@ -131,6 +131,36 @@ class OtaResponder:
         return [SectorHashResp(request.device_id, request.ver, request.sector_start, request.sector_end, crc32)]
 
 
+def recv_packet(device: BackendDevice) -> Packet | None:
+    """The next OTA packet from a front unit, or None after RX_WAIT_S or on a payload that isn't one."""
+    lora_packet = device.recv_lora(timeout=RX_WAIT_S)
+    if lora_packet is None:
+        log.info("waiting for a request...")
+        return None
+    try:
+        packet = ota_protocol.decode(lora_packet.payload)
+    except ValueError as exc:
+        log.warning("not an OTA packet (%s): %s", exc, lora_packet.payload.hex())
+        return None
+    log.info("RX %s rssi=%.1f dBm snr=%.1f dB", packet, lora_packet.rssi_dbm, lora_packet.snr_db)
+    return packet
+
+
+def send_replies(device: BackendDevice, replies: list[Packet]) -> bool:
+    """Sends replies in order. False if one failed; the rest are dropped and the front unit re-asks."""
+    for index, reply in enumerate(replies):
+        try:
+            device.send_lora(ota_protocol.encode(reply))
+        except DeviceError as exc:
+            log.error("TX %s failed: %s", reply, exc)
+            return False
+        if not isinstance(reply, Data):
+            log.info("TX %s", reply)
+        elif 0 == (index + 1) % DATA_LOG_PERIOD or index + 1 == len(replies):
+            log.info("TX DATA %d/%d", index + 1, len(replies))
+    return True
+
+
 def respond_loop(device: BackendDevice, responder: OtaResponder, until_complete: bool = False,
                  timeout: float | None = None) -> UpdateComplete | None:
     """Answers the front unit's packets, forever by default.
@@ -143,32 +173,13 @@ def respond_loop(device: BackendDevice, responder: OtaResponder, until_complete:
         # wait for timeout only while device hasn't responded - once it has there's no timeout
         if deadline is not None and (not responder.offered) and time.monotonic() >= deadline:
             return None
-        lora_packet = device.recv_lora(timeout=RX_WAIT_S)
-        if lora_packet is None:
-            log.info("waiting for a request...")
+        packet = recv_packet(device)
+        if packet is None:
             continue
-        try:
-            packet = ota_protocol.decode(lora_packet.payload)
-        except ValueError as exc:
-            log.warning("not an OTA packet (%s): %s", exc, lora_packet.payload.hex())
-            continue
-        log.info("RX %s rssi=%.1f dBm snr=%.1f dB", packet, lora_packet.rssi_dbm, lora_packet.snr_db)
-
-        responses = responder.handle(packet)
-        for index, response in enumerate(responses):
-            try:
-                device.send_lora(ota_protocol.encode(response))
-            except DeviceError as exc:
-                log.error("TX %s failed: %s", response, exc)
-                break
-            if not isinstance(response, Data):
-                log.info("TX %s", response)
-            elif 0 == (index + 1) % DATA_LOG_PERIOD or index + 1 == len(responses):
-                log.info("TX DATA %d/%d", index + 1, len(responses))
-        else:
-            # Only once the ACK went out: otherwise the front unit repeats UPDATE_COMPLETE.
-            if until_complete and isinstance(packet, UpdateComplete) and responder.completed is packet:
-                return packet
+        # Only once the ACK went out: otherwise the front unit repeats UPDATE_COMPLETE.
+        if send_replies(device, responder.handle(packet)) and until_complete \
+                and isinstance(packet, UpdateComplete) and responder.completed is packet:
+            return packet
 
 
 def main() -> None:
