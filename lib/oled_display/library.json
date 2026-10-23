@@ -1,0 +1,7 @@
+{
+    "name": "oled_display",
+    "version": "0.1.0",
+    "description": "Text and a progress bar on the front unit's SSD1306 OLED, over ESP-IDF esp_lcd",
+    "frameworks": "espidf",
+    "platforms": "espressif32"
+}

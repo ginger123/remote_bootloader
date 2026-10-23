@@ -60,6 +60,12 @@ esp_err_t OtaUpdate::init()
     return ESP_OK;
 }
 
+void OtaUpdate::set_progress_callback(ProgressCallback cb, void *ctx)
+{
+    progress_cb_ = cb;
+    progress_ctx_ = ctx;
+}
+
 esp_err_t OtaUpdate::run(bool *updated)
 {
     *updated = false;
@@ -134,6 +140,7 @@ esp_err_t OtaUpdate::attempt(bool *retry, bool *updated)
     }
 
     uint32_t sector = nv_state_.get_sector_num();
+    report_progress(sector * OTA_PROTO_BLOCKS_PER_SECTOR);
     while (sector < total_sectors) {
         uint32_t num_sectors = total_sectors - sector;
         if (num_sectors > OTA_UPDATE_SECTORS_PER_GROUP) {
@@ -439,6 +446,7 @@ esp_err_t OtaUpdate::receive_burst(uint32_t ver, uint32_t first_block, uint32_t 
         if ((0 == received % OTA_UPDATE_DATA_LOG_PERIOD) || (0 == *missing)) {
             ESP_LOGI(TAG, "RX DATA %" PRIu32 "/%" PRIu32, received, num_blocks);
         }
+        report_progress(first_block + received);
     }
     return ESP_OK;
 }
@@ -547,6 +555,14 @@ esp_err_t OtaUpdate::check_image_hash(uint32_t total_sectors, bool *matches)
     ESP_LOGI(TAG, "image sha256 %02x%02x%02x%02x...: %s", sha256[0], sha256[1], sha256[2], sha256[3],
              *matches ? "PASS" : "FAIL");
     return ESP_OK;
+}
+
+void OtaUpdate::report_progress(uint32_t done_blocks) const
+{
+    if (nullptr == progress_cb_) {
+        return;
+    }
+    progress_cb_(progress_ctx_, done_blocks, nv_state_.get_total_sectors() * OTA_PROTO_BLOCKS_PER_SECTOR);
 }
 
 // Best effort: the update's result is already stored, the backend is only told about it.
