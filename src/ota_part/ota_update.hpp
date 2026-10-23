@@ -38,12 +38,22 @@ public:
      * Run the process until the device is up to date, the update is complete, or an error that
      * retrying can't fix (NVS, flash). Link failures, backend aborts and an image that fails its
      * SHA256 check are retried from the version request for as long as it takes. An installed
-     * image that no longer matches its SHA256 is downloaded again.
+     * image that no longer matches its SHA256 is downloaded again. If the backend does not answer
+     * the version request and main_app is bootable, it returns ESP_OK with *updated set, so the
+     * installed main_app runs.
      *
      * @param[out] updated true if an image was written and verified, so main_app is new.
      * @return ESP_OK if the device holds the backend's version now.
      */
     esp_err_t run(bool *updated);
+
+    /**
+     * Check, without changing anything, whether main_app holds a finished update that matches its
+     * stored SHA256. Needs init().
+     *
+     * @param[out] bootable false for an update in progress, no installed image, or a damaged one.
+     */
+    esp_err_t is_installed_image_bootable(bool *bootable);
 
 private:
     // What to do with the version the backend offers.
@@ -58,6 +68,7 @@ private:
     Decision decide(const ota_proto_version_resp_t &offer) const;
     esp_err_t start_update(const ota_proto_version_resp_t &offer, bool *retry);
     esp_err_t check_installed_image();
+    bool has_finished_image_in_nvstate() const;
     esp_err_t restart_download();
     esp_err_t receive(uint32_t accept_mask, uint32_t timeout_ms);
     esp_err_t get_version(ota_proto_version_resp_t *resp);
@@ -70,7 +81,7 @@ private:
     esp_err_t mark_bad_sectors(uint32_t ver, uint16_t first_sector, uint16_t num_sectors, uint32_t *missing);
 
     esp_err_t flash_group(uint16_t first_sector, uint16_t num_sectors, uint32_t crc);
-    esp_err_t check_image(uint32_t total_sectors, bool *matches);
+    esp_err_t check_image_hash(uint32_t total_sectors, bool *matches);
     void send_complete(uint32_t ver, ota_proto_status_t status);
 
     bool is_received(uint32_t block) const;
