@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lora-prod-server"
+version = "0.1.0"
+description = "Production LoRa OTA server: one backend board serving many front units, with a web UI"
+requires-python = ">=3.10"
+# lora-backend is ../ (not on PyPI): install both in one pip command, see README.md.
+dependencies = ["lora-backend", "flask>=3"]
+
+[project.scripts]
+lora-prod-server = "lora_prod_server.__main__:main"
+
+[tool.setuptools]
+packages = ["lora_prod_server"]
+
+[tool.setuptools.package-data]
+lora_prod_server = ["templates/*.html", "static/*.css", "schema.sql"]

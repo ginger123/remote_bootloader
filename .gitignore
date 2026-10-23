@@ -16,8 +16,11 @@ scripts/__pycache__/*
 # Python (server/)
 .venv/
 __pycache__/
+*.egg-info/
 # written by lora_backend.build_image
 server/images/
+# lora_prod_server's database (holds uploaded firmwares)
+lora_prod_server.db*
 
 # OS / editor clutter
 .DS_Store

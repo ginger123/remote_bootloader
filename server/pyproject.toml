@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lora-backend"
+version = "0.1.0"
+description = "Host side of the LoRa OTA backend board: serves app images to front units"
+requires-python = ">=3.10"
+dependencies = ["pyserial>=3.5"]
+
+[project.scripts]
+lora-ota-upload = "lora_backend.dev_upload:main"
+
+[tool.setuptools]
+packages = ["lora_backend"]
