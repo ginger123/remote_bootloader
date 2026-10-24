@@ -141,13 +141,6 @@ through a small HAL on ESP-IDF drivers (`EspIdfHal`).
   10 dBm, preamble 8), spelled out in `lora_link.hpp`.
 - One instance only (the DIO1 callback has no argument).
 
-Current test: ota_part sends `PING <n>` every 2 s and waits for `PONG <n>`.
-The pong is sent by the Python script behind the backend board (next section).
-Expected logs:
-
-- ota_part: `TX PING n ok`, `RX "PONG n" rssi=...`, `sent=... pong=... missed=...`
-- Python: `RX "PING n" rssi=...`, `TX PONG n ok`
-
 ### Backend serial bridge and Python host (`server/`)
 
 The backend board has no logic of its own: it is a bridge between its USB serial

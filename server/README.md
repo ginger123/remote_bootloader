@@ -26,16 +26,13 @@ pip install -r requirements.txt
 From `server/`, with the venv active and no serial monitor open on the port:
 
 ```sh
-python -m lora_backend.ping_pong --list              # show serial ports
-python -m lora_backend.ping_pong --port COM6         # Windows
-python -m lora_backend.ping_pong --port /dev/ttyUSB0 # Linux
+python -m serial.tools.list_ports   # show serial ports (pyserial)
 ```
 
-It answers each `PING <n>` from ota_part with `PONG <n>`. Device logs are printed
-under the `device` logger; text that isn't in a frame (boot output, panics) under
+Device logs are printed under the `device` logger; text that isn't in a frame (boot output, panics) under
 `device.raw`.
 
-The OTA process (ota_part built with `OTA_PART_LORA_PING_TEST` 0):
+The OTA process:
 
 ```sh
 python -m lora_backend.ota_responder --port COM6 --ver 1 --seed 1
@@ -82,7 +79,6 @@ python -m unittest
 | `lora_backend/protocol.py` | TLV frame encode/decode. No I/O. Mirror of `src/backend/serial_tlv_proto.h` |
 | `lora_backend/ota_protocol.py` | OTA packet encode/decode. No I/O. Mirror of `src/ota_part/ota_proto.h`, see `docs/ota_protocol.md` |
 | `lora_backend/device.py` | `BackendDevice`: serial port, reader thread, `send_lora()` / `recv_lora()` |
-| `lora_backend/ping_pong.py` | The pong test (ota_part built with `OTA_PART_LORA_PING_TEST` 1) |
 | `lora_backend/version_responder.py` | OTA packet test: answers `VERSION_REQ` with a fixed `VERSION_RESP`, or `ABORT` with `--abort` |
 | `lora_backend/ota_responder.py` | OTA test backend: serves a random 7-sector image or an image file (version, data, sector hash, update complete) |
 | `lora_backend/build_image.py` | Example: builds `main_app` and writes its image, padded to whole sectors, for `ota_responder --image` |
