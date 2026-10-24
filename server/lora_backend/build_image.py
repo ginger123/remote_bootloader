@@ -27,7 +27,7 @@ DEFAULT_OUT = PROJECT_DIR / "server" / "images" / "main_app.bin"
 ESP_IMAGE_MAGIC = 0xE9
 # Size of the main_app partition in partitions.csv (the 8 MB Heltec V3 layout).
 # TODO: allow overriding the size limit (other partition tables, e.g. partitions_4mb.csv).
-MAIN_APP_PARTITION_SIZE = 0x600000
+MAIN_APP_PARTITION_SIZE = 0x760000
 # The OTA protocol caps the image too; the image must fit both.
 MAX_APP_IMAGE_SIZE = min(MAIN_APP_PARTITION_SIZE, MAX_IMAGE_SIZE)
 

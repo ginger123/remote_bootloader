@@ -363,7 +363,7 @@ upload_command = $PYTHONEXE -m lora_backend.dev_upload --port ${this.custom_lora
     older versions. A production server must later offer a higher number than the last development upload.</li>
   <li><strong>No device ID given means any device.</strong> With several devices in range, always pass <code>--device-id</code>.</li>
   <li>The backend's serial port must not be open in a serial monitor during the upload.</li>
-  <li>Image size: at most 4 MB, and it must fit the application slot (6 MB on the Heltec V3).</li>
+  <li>Image size: at most 4 MB, and it must fit the application slot (7.375 MB on the Heltec V3).</li>
 </ul>
 
 <!-- ------------------------------------------------------------ -->
@@ -437,7 +437,7 @@ curl -X DELETE http://127.0.0.1:5000/api/devices/1/image <span class="c"># stop 
     <tr><th>Firmware data per packet</th><td>64 bytes</td><td>In a 76-byte packet, about 45 ms on air.</td></tr>
     <tr><th>Update speed</th><td>≈ 1 KB/s</td><td>Includes requests, checks and flash writes. Estimated from the example application.</td></tr>
     <tr><th>Typical update time</th><td>160 KB ≈ 2–3 min · 1 MB ≈ 15 min · 4 MB ≈ 1 h</td><td>Keep applications small.</td></tr>
-    <tr><th>Max application size</th><td>4 MB</td><td>Protocol limit. The application slot is 6 MB on the Heltec V3 and 2 MB on 4 MB boards.</td></tr>
+    <tr><th>Max application size</th><td>4 MB</td><td>Protocol limit. The application slot is 7.375 MB on the Heltec V3 and 3.375 MB on 4 MB boards.</td></tr>
     <tr><th>Update check</th><td>Every 5th boot</td><td>Wakes from deep sleep never check.</td></tr>
     <tr><th>Waiting for a server</th><td>10 requests, about 70 s</td><td>Then the device runs its application. A device with no application keeps asking.</td></tr>
     <tr><th>Minimum battery</th><td>20 %</td><td>Below it no update starts. An unknown level (no battery, USB power) allows the update. A device with no working application updates whatever the level.</td></tr>

@@ -44,5 +44,5 @@ Options (append to `upload_command`):
 | `--ver N` | Image version. Default: one above the target's, so every upload is taken. |
 | `--timeout S` | Fail if no target asks within `S` seconds. Default: wait forever. |
 
-Limit: the image must fit `main_app` (6 MB on the 8 MB Heltec layout) and the OTA protocol's
+Limit: the image must fit `main_app` (7.375 MB on the 8 MB Heltec layout) and the OTA protocol's
 4 MB maximum.
