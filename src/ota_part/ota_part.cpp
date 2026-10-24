@@ -113,8 +113,8 @@ extern "C" void app_main(void)
 	static NvState nv_state;
 	const esp_err_t nv_err = init_nv_state(nv_state);
 
-	// Informative only for now: nothing here depends on the count.
-	// TODO: use
+	// Informative only But is used in the bootloader for decisions. Might be
+	// useful in the future
 	static BootCounter boot_counter;
 	esp_err_t err = boot_counter.init();
 	if (ESP_OK == err) {

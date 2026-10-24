@@ -568,7 +568,6 @@ void OtaUpdate::report_progress(uint32_t done_blocks) const
 // Best effort: the update's result is already stored, the backend is only told about it.
 void OtaUpdate::send_complete(uint32_t ver, ota_proto_status_t status)
 {
-    // TODO: consider update complete ack, is it neccessary?
     for (int i = 0; i < OTA_UPDATE_REQ_RETRIES; i++) {
         esp_err_t err = ota_.send_update_complete(ver, status);
         if (ESP_OK != err) {
