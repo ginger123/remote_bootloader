@@ -24,6 +24,9 @@ static const char *TAG = "ota_update";
 // Pause before starting over after a failed attempt.
 #define OTA_UPDATE_RETRY_DELAY_MS     5000
 
+// VERSION_REQs without an answer before the backend counts as absent: about 70 s with the
+// timeout and period below.
+#define OTA_UPDATE_MAX_VERSION_REQS        10
 #define OTA_UPDATE_VERSION_REQ_PERIOD_MS   5000
 #define OTA_UPDATE_VERSION_RESP_TIMEOUT_MS 2000
 // Longest silence inside a DATA burst. One DATA packet is about 45 ms on air with the modem
@@ -57,6 +60,12 @@ esp_err_t OtaUpdate::init()
     return ESP_OK;
 }
 
+void OtaUpdate::set_progress_callback(ProgressCallback cb, void *ctx)
+{
+    progress_cb_ = cb;
+    progress_ctx_ = ctx;
+}
+
 esp_err_t OtaUpdate::run(bool *updated)
 {
     *updated = false;
@@ -82,9 +91,21 @@ esp_err_t OtaUpdate::attempt(bool *retry, bool *updated)
     *retry = false;
     ESP_RETURN_ON_ERROR(check_installed_image(), TAG, "image check failed");
 
+    // check_installed_image() turned a damaged image into an update in progress, so this is false
+    // for a damaged, half-written or never installed main_app.
+    const bool image_bootable = !nv_state_.is_in_update() && (0 != nv_state_.get_total_sectors());
+
     *retry = true;
     ota_proto_version_resp_t version;
-    ESP_RETURN_ON_ERROR(get_version(&version), TAG, "version check failed");
+    esp_err_t err = get_version(&version);
+    if ((ESP_ERR_TIMEOUT == err) && image_bootable) {
+        // No backend: run the installed main_app rather than wait for one; a later ota_part run asks again.
+        ESP_LOGW(TAG, "no backend, keeping ver %" PRIu32, nv_state_.get_ver_number());
+        *retry = false;
+        *updated = true;
+        return ESP_OK;
+    }
+    ESP_RETURN_ON_ERROR(err, TAG, "version check failed");
 
     Decision decision = decide(version);
     if (Decision::REFUSE_DOWNGRADE == decision) {
@@ -119,6 +140,7 @@ esp_err_t OtaUpdate::attempt(bool *retry, bool *updated)
     }
 
     uint32_t sector = nv_state_.get_sector_num();
+    report_progress(sector * OTA_PROTO_BLOCKS_PER_SECTOR);
     while (sector < total_sectors) {
         uint32_t num_sectors = total_sectors - sector;
         if (num_sectors > OTA_UPDATE_SECTORS_PER_GROUP) {
@@ -135,7 +157,7 @@ esp_err_t OtaUpdate::attempt(bool *retry, bool *updated)
     }
 
     bool matches = false;
-    ESP_RETURN_ON_ERROR(check_image(total_sectors, &matches), TAG, "image check failed");
+    ESP_RETURN_ON_ERROR(check_image_hash(total_sectors, &matches), TAG, "image check failed");
     if (!matches) {
         // Every group matched the backend's CRC, so the backend's own data is inconsistent or the
         // flash is failing. The unit runs unattended and has no image to boot, so the next attempt
@@ -217,18 +239,40 @@ esp_err_t OtaUpdate::restart_download()
 // matches its SHA256, and the version request alone would then find the unit up to date.
 esp_err_t OtaUpdate::check_installed_image()
 {
-    const uint32_t total_sectors = nv_state_.get_total_sectors();
-    if (nv_state_.is_in_update() || (0 == total_sectors) ||
-        (total_sectors > partition_->size / OTA_PROTO_SECTOR_SIZE)) {
+    // is_installed_image_bootable() reports false both without a finished update and for a damaged
+    // one. Only a damaged one is repaired here: restarting an update in progress would throw away
+    // its progress, and without any image attempt() downloads one anyway.
+    if (!has_finished_image_in_nvstate()) {
         return ESP_OK;
     }
-    bool matches = false;
-    ESP_RETURN_ON_ERROR(check_image(total_sectors, &matches), TAG, "image check failed");
-    if (matches) {
+    bool bootable = false;
+    ESP_RETURN_ON_ERROR(is_installed_image_bootable(&bootable), TAG, "image check failed");
+    if (bootable) {
         return ESP_OK;
     }
     ESP_LOGW(TAG, "installed ver %" PRIu32 " is damaged, downloading it again", nv_state_.get_ver_number());
     return restart_download();
+}
+
+esp_err_t OtaUpdate::is_installed_image_bootable(bool *bootable)
+{
+    *bootable = false;
+    if (nullptr == partition_) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!has_finished_image_in_nvstate()) {
+        return ESP_OK;
+    }
+    return check_image_hash(nv_state_.get_total_sectors(), bootable);
+}
+
+// NvState records a finished update whose size fits the partition; whether the flash still holds
+// it is check_image_hash()'s job.
+bool OtaUpdate::has_finished_image_in_nvstate() const
+{
+    const uint32_t total_sectors = nv_state_.get_total_sectors();
+    return !nv_state_.is_in_update() && (0 != total_sectors) &&
+           (total_sectors <= partition_->size / OTA_PROTO_SECTOR_SIZE);
 }
 
 // OtaLink::receive() into pkt_, with the ABORT every caller has to expect turned into an error.
@@ -245,13 +289,12 @@ esp_err_t OtaUpdate::receive(uint32_t accept_mask, uint32_t timeout_ms)
     return ESP_OK;
 }
 
-// Asks until the backend answers, so the front unit may boot before the backend is up.
-// TODO: add a general timeout to this function, we may have booted for a periodic check and have a valid main_app partition
-// which means after a while of not receiving a version response we want to reboot - but this means we can't wait for get_version forever
+// Asks up to OTA_UPDATE_MAX_VERSION_REQS times, then returns ESP_ERR_TIMEOUT. Without a bootable
+// main_app, attempt() is retried, so the front unit still waits for a backend that boots later.
 esp_err_t OtaUpdate::get_version(ota_proto_version_resp_t *resp)
 {
     const uint32_t current_ver = nv_state_.get_ver_number();
-    while (true) {
+    for (int i = 0; i < OTA_UPDATE_MAX_VERSION_REQS; i++) {
         esp_err_t err = ota_.send_version_req(current_ver);
         if (ESP_OK != err) {
             ESP_LOGE(TAG, "TX VERSION_REQ failed: %s", esp_err_to_name(err));
@@ -268,10 +311,11 @@ esp_err_t OtaUpdate::get_version(ota_proto_version_resp_t *resp)
             if (ESP_ERR_TIMEOUT != err) {
                 return err;
             }
-            ESP_LOGW(TAG, "no VERSION_RESP");
+            ESP_LOGW(TAG, "no VERSION_RESP (%d/%d)", i + 1, OTA_UPDATE_MAX_VERSION_REQS);
         }
         vTaskDelay(pdMS_TO_TICKS(OTA_UPDATE_VERSION_REQ_PERIOD_MS));
     }
+    return ESP_ERR_TIMEOUT;
 }
 
 // NVS writes each key on its own, so a power loss may leave only the first ones written. With
@@ -402,6 +446,7 @@ esp_err_t OtaUpdate::receive_burst(uint32_t ver, uint32_t first_block, uint32_t 
         if ((0 == received % OTA_UPDATE_DATA_LOG_PERIOD) || (0 == *missing)) {
             ESP_LOGI(TAG, "RX DATA %" PRIu32 "/%" PRIu32, received, num_blocks);
         }
+        report_progress(first_block + received);
     }
     return ESP_OK;
 }
@@ -491,7 +536,7 @@ esp_err_t OtaUpdate::flash_group(uint16_t first_sector, uint16_t num_sectors, ui
 }
 
 // Compares the SHA256 of the whole image in flash with the one the backend announced.
-esp_err_t OtaUpdate::check_image(uint32_t total_sectors, bool *matches)
+esp_err_t OtaUpdate::check_image_hash(uint32_t total_sectors, bool *matches)
 {
     const size_t size = (size_t)total_sectors * OTA_PROTO_SECTOR_SIZE;
     const void *flash = nullptr;
@@ -510,6 +555,14 @@ esp_err_t OtaUpdate::check_image(uint32_t total_sectors, bool *matches)
     ESP_LOGI(TAG, "image sha256 %02x%02x%02x%02x...: %s", sha256[0], sha256[1], sha256[2], sha256[3],
              *matches ? "PASS" : "FAIL");
     return ESP_OK;
+}
+
+void OtaUpdate::report_progress(uint32_t done_blocks) const
+{
+    if (nullptr == progress_cb_) {
+        return;
+    }
+    progress_cb_(progress_ctx_, done_blocks, nv_state_.get_total_sectors() * OTA_PROTO_BLOCKS_PER_SECTOR);
 }
 
 // Best effort: the update's result is already stored, the backend is only told about it.

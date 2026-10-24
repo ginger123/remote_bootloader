@@ -15,6 +15,15 @@ if(APP_ROLE STREQUAL "ota_part")
     list(APPEND app_include_dirs ${CMAKE_CURRENT_LIST_DIR}/../bootloader_components/boot_counter/include)
     # OtaUpdate writes the image to the main_app partition and checks its SHA256.
     list(APPEND app_requires nvs_flash esp_partition mbedtls)
+    # Battery reads the battery voltage via ADC1, its divider switched by a GPIO.
+    list(APPEND app_requires esp_adc esp_driver_gpio)
+    # lib/oled_display shows the download progress on the SSD1306.
+    list(APPEND app_requires esp_lcd esp_driver_i2c)
+elseif(APP_ROLE STREQUAL "main_app")
+    # Heartbeat LED.
+    list(APPEND app_requires esp_driver_gpio)
+    # lib/oled_display shows the version and the uptime counter.
+    list(APPEND app_requires esp_lcd esp_driver_i2c)
 elseif(APP_ROLE STREQUAL "backend")
     # SerialTlv talks to the host over the console UART.
     list(APPEND app_requires esp_driver_uart)

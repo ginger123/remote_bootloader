@@ -5,7 +5,9 @@
 #include "freertos/task.h"
 #include "esp_log.h"
 #include "esp_system.h"
+#include "battery.hpp"
 #include "nv_state.hpp"
+#include "oled_display.hpp"
 #include "boot_counter.hpp"
 #include "lora_link.hpp"
 #include "ota_link.hpp"
@@ -31,6 +33,17 @@ static const char *TAG = "ota_part";
 #define OTA_PART_ERROR_RESTART_DELAY_MS 10000
 // Time between two runs of the OTA process while there is nothing to update.
 #define OTA_PART_POLL_PERIOD_MS         60000
+// Below this charge no OTA is started while main_app is bootable: a download takes long on LoRa,
+// and a power loss halfway leaves no bootable main_app.
+#define OTA_PART_MIN_BATTERY_PERCENT    20
+
+#define OTA_PART_DISPLAY_TITLE_PAGE     0
+#define OTA_PART_DISPLAY_PERCENT_PAGE   2
+#define OTA_PART_DISPLAY_PERCENT_SCALE  2
+#define OTA_PART_DISPLAY_BAR_PAGE       6
+#define OTA_PART_DISPLAY_LINE_MAX       (OLED_DISPLAY_COLS + 1)
+#define OTA_PART_PERCENT_MAX            100
+#define OTA_PART_PERCENT_NONE           0xFF // no percent drawn yet
 
 // LoRa ping test: send "PING <n>", expect "PONG <n>" from the backend board.
 #define LORA_PING_PERIOD_MS  2000
@@ -107,6 +120,33 @@ static void lora_ping_loop(LoraLink &link)
 }
 #endif
 
+// OtaUpdate's progress callback; ctx is the OledDisplay. Redraws only when the percent changes: a
+// frame takes about 25 ms on I2C, about half the air time of one DATA packet.
+[[maybe_unused]] static void show_progress(void *ctx, uint32_t done_blocks, uint32_t total_blocks)
+{
+	static uint8_t shown_percent = OTA_PART_PERCENT_NONE;
+	if (0 == total_blocks) {
+		return;
+	}
+	const uint8_t percent = (uint8_t)((uint64_t)done_blocks * OTA_PART_PERCENT_MAX / total_blocks);
+	if (shown_percent == percent) {
+		return;
+	}
+	shown_percent = percent;
+
+	OledDisplay *display = static_cast<OledDisplay *>(ctx);
+	char line[OTA_PART_DISPLAY_LINE_MAX];
+	display->clear();
+	display->draw_text(0, OTA_PART_DISPLAY_TITLE_PAGE, "Updating main_app", 1);
+	snprintf(line, sizeof(line), "%u%%", (unsigned)percent);
+	display->draw_text(0, OTA_PART_DISPLAY_PERCENT_PAGE, line, OTA_PART_DISPLAY_PERCENT_SCALE);
+	display->draw_bar(OTA_PART_DISPLAY_BAR_PAGE, percent);
+	const esp_err_t err = display->flush();
+	if (ESP_OK != err) {
+		ESP_LOGW(TAG, "display flush failed: %s", esp_err_to_name(err));
+	}
+}
+
 // ota_part runs unattended: nobody is there to reset it, so a failure it can't get past ends in a
 // restart, after which the bootloader decides again.
 [[noreturn]] static void restart_after_error(const char *what, esp_err_t err)
@@ -114,6 +154,23 @@ static void lora_ping_loop(LoraLink &link)
 	ESP_LOGE(TAG, "%s: %s, restarting in %d ms", what, esp_err_to_name(err), OTA_PART_ERROR_RESTART_DELAY_MS);
 	vTaskDelay(pdMS_TO_TICKS(OTA_PART_ERROR_RESTART_DELAY_MS));
 	esp_restart();
+}
+
+// An unknown level (no battery circuit, USB power only, read error) allows the update: the unit runs
+// unattended, and a sensor fault must not block its updates for good.
+static bool battery_allows_update(Battery &battery)
+{
+	uint8_t percent = 0;
+	const esp_err_t err = battery.read_percent(&percent);
+	if (ESP_OK != err) {
+		ESP_LOGW(TAG, "battery level unknown (%s), updating anyway", esp_err_to_name(err));
+		return true;
+	}
+	if (OTA_PART_MIN_BATTERY_PERCENT > percent) {
+		ESP_LOGI(TAG, "battery %u%% < %d%%", (unsigned)percent, OTA_PART_MIN_BATTERY_PERCENT);
+		return false;
+	}
+	return true;
 }
 
 extern "C" void app_main(void)
@@ -129,6 +186,26 @@ extern "C" void app_main(void)
 		ESP_LOGI(TAG, "boot count: %" PRIu32, boot_counter.get_count());
 	} else {
 		ESP_LOGW(TAG, "boot counter invalid: %s", esp_err_to_name(err));
+	}
+
+	// Not fatal: battery_allows_update() treats an unknown level as enough.
+	static Battery battery;
+	err = battery.init();
+	if (ESP_OK != err) {
+		ESP_LOGW(TAG, "battery unavailable: %s", esp_err_to_name(err));
+	}
+
+	// Not fatal: the display only shows the progress.
+	static OledDisplay display;
+	const esp_err_t display_err = display.init();
+	if (ESP_OK == display_err) {
+		display.draw_text(0, OTA_PART_DISPLAY_TITLE_PAGE, "ota_part", 1);
+		err = display.flush();
+		if (ESP_OK != err) {
+			ESP_LOGW(TAG, "display flush failed: %s", esp_err_to_name(err));
+		}
+	} else {
+		ESP_LOGW(TAG, "no display: %s", esp_err_to_name(display_err));
 	}
 
 	static LoraLink link;
@@ -148,6 +225,22 @@ extern "C" void app_main(void)
 	err = update.init();
 	if (ESP_OK != err) {
 		restart_after_error("OTA init failed", err);
+	}
+	if (ESP_OK == display_err) {
+		update.set_progress_callback(show_progress, &display);
+	}
+	// Before any VERSION_REQ, so a low battery costs no radio time. A damaged, half-written or
+	// missing main_app is downloaded whatever the level: the unit has nothing else to run.
+	bool bootable = false;
+	err = update.is_installed_image_bootable(&bootable);
+	if (ESP_OK != err) {
+		restart_after_error("image check failed", err);
+	}
+	if (bootable && !battery_allows_update(battery)) {
+		// TODO: tell the backend, e.g. UPDATE_COMPLETE with a REFUSED_LOW_BATTERY status (mirrored in
+		// server/lora_backend/ota_protocol.py); for now it only sees no request.
+		ESP_LOGW(TAG, "battery low, skipping the OTA and restarting into main_app");
+		esp_restart();
 	}
 	while (true) {
 		bool updated = false;
