@@ -1,5 +1,4 @@
 #include <stdio.h>
-#include <string.h>
 #include <inttypes.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -22,10 +21,6 @@ static const char *TAG = "ota_part";
 // may be missing, half written or damaged. To wait, use vTaskDelay() or light sleep; if ota_part
 // ever has to deep-sleep, the bootloader has to run its full decision on a wake first.
 
-// Which link test app_main() runs. Set to 1 for the raw LoRa ping test (backend side:
-// lora_backend.ping_pong), 0 for the OTA process (lora_backend.ota_responder).
-#define OTA_PART_LORA_PING_TEST 0
-
 // Placeholder until the source of the device id is decided (docs/ota_protocol.md).
 #define OTA_PART_DEVICE_ID 1
 
@@ -45,11 +40,6 @@ static const char *TAG = "ota_part";
 #define OTA_PART_PERCENT_MAX            100
 #define OTA_PART_PERCENT_NONE           0xFF // no percent drawn yet
 
-// LoRa ping test: send "PING <n>", expect "PONG <n>" from the backend board.
-#define LORA_PING_PERIOD_MS  2000
-#define LORA_PONG_TIMEOUT_MS 1000
-#define LORA_MSG_MAX         32
-
 static esp_err_t init_nv_state(NvState &nv_state)
 {
 	esp_err_t err = nv_state.init();
@@ -65,64 +55,9 @@ static esp_err_t init_nv_state(NvState &nv_state)
 	return ESP_OK;
 }
 
-#if OTA_PART_LORA_PING_TEST
-// Checks both directions: ota_part TX -> backend RX, then backend TX -> ota_part RX.
-static void lora_ping_loop(LoraLink &link)
-{
-	uint32_t seq = 0;
-	uint32_t pongs = 0;
-	uint32_t timeouts = 0;
-	uint8_t buf[LORA_MSG_MAX];
-	char expected[LORA_MSG_MAX];
-
-	while (true) {
-		int len = snprintf(reinterpret_cast<char *>(buf), sizeof(buf), "PING %" PRIu32, seq);
-		esp_err_t err = link.send(buf, len);
-		if (ESP_OK == err) {
-			ESP_LOGI(TAG, "TX PING %" PRIu32 " ok", seq);
-		} else {
-			ESP_LOGE(TAG, "TX PING %" PRIu32 " failed: %s", seq, esp_err_to_name(err));
-		}
-
-		snprintf(expected, sizeof(expected), "PONG %" PRIu32, seq);
-		TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(LORA_PONG_TIMEOUT_MS);
-		bool got_pong = false;
-		while ((ESP_OK == err) && !got_pong) {
-			TickType_t now = xTaskGetTickCount();
-			if (now >= deadline) {
-				break;
-			}
-			size_t rx_len = 0;
-			esp_err_t rx_err = link.receive(buf, sizeof(buf) - 1, &rx_len, pdTICKS_TO_MS(deadline - now));
-			if (ESP_ERR_TIMEOUT == rx_err) {
-				break;
-			}
-			if (ESP_OK != rx_err) {
-				ESP_LOGW(TAG, "RX error: %s", esp_err_to_name(rx_err));
-				continue;
-			}
-			buf[rx_len] = '\0';
-			ESP_LOGI(TAG, "RX \"%s\" rssi=%.1f dBm snr=%.1f dB",
-			         reinterpret_cast<char *>(buf), link.last_rssi(), link.last_snr());
-			got_pong = (0 == strcmp(reinterpret_cast<char *>(buf), expected));
-		}
-
-		if (got_pong) {
-			pongs++;
-		} else {
-			timeouts++;
-			ESP_LOGW(TAG, "no %s", expected);
-		}
-		seq++;
-		ESP_LOGI(TAG, "sent=%" PRIu32 " pong=%" PRIu32 " missed=%" PRIu32, seq, pongs, timeouts);
-		vTaskDelay(pdMS_TO_TICKS(LORA_PING_PERIOD_MS));
-	}
-}
-#endif
-
 // OtaUpdate's progress callback; ctx is the OledDisplay. Redraws only when the percent changes: a
 // frame takes about 25 ms on I2C, about half the air time of one DATA packet.
-[[maybe_unused]] static void show_progress(void *ctx, uint32_t done_blocks, uint32_t total_blocks)
+static void show_progress(void *ctx, uint32_t done_blocks, uint32_t total_blocks)
 {
 	static uint8_t shown_percent = OTA_PART_PERCENT_NONE;
 	if (0 == total_blocks) {
@@ -176,10 +111,10 @@ static bool battery_allows_update(Battery &battery)
 extern "C" void app_main(void)
 {
 	static NvState nv_state;
-	[[maybe_unused]] const esp_err_t nv_err = init_nv_state(nv_state);
+	const esp_err_t nv_err = init_nv_state(nv_state);
 
-	// Informative only for now: nothing here depends on the count.
-	// TODO: use
+	// Informative only But is used in the bootloader for decisions. Might be
+	// useful in the future
 	static BootCounter boot_counter;
 	esp_err_t err = boot_counter.init();
 	if (ESP_OK == err) {
@@ -213,9 +148,6 @@ extern "C" void app_main(void)
 	if (ESP_OK != err) {
 		restart_after_error("LoRa init failed", err);
 	}
-#if OTA_PART_LORA_PING_TEST
-	lora_ping_loop(link);
-#else
 	if (ESP_OK != nv_err) {
 		// The update's progress could not be stored, so nothing may be flashed.
 		restart_after_error("no OTA without nv_state", nv_err);
@@ -256,5 +188,4 @@ extern "C" void app_main(void)
 		// the image is not bootable): only a new version from the backend changes that.
 		vTaskDelay(pdMS_TO_TICKS(OTA_PART_POLL_PERIOD_MS));
 	}
-#endif
 }

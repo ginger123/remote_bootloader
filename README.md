@@ -7,16 +7,16 @@ The bootloader is kept minimal. It only decides which of two programs to boot:
 | Partition    | Type / subtype | Offset     | Size   | Purpose                                  |
 |--------------|----------------|------------|--------|------------------------------------------|
 | `otadata`    | data / ota     | `0xe000`   | 8K     | OTA selection data                       |
-| `ota_part`   | app / ota_1    | `0x10000`  | 1920K  | OTA / recovery program (`src/ota_part/`) |
-| `nvs_ota`    | data / nvs     | `0x1f0000` | 20K    | Separate NVS for ota_part                |
-| `log_append` | data / `0x40`  | `0x1f5000` | 4K     | Append-only boot counter     |
-| `nvs`        | data / nvs     | `0x1f6000` | 20K    | NVS (used by main_app)                   |
-| `main_app`   | app / ota_0    | `0x200000` | 6M     | Main program (`src/main_app/`)           |
+| `ota_part`   | app / ota_1    | `0x10000`  | 512K   | OTA / recovery program (`src/ota_part/`) |
+| `nvs_ota`    | data / nvs     | `0x90000`  | 20K    | Separate NVS for ota_part                |
+| `log_append` | data / `0x40`  | `0x95000`  | 4K     | Append-only boot counter     |
+| `nvs`        | data / nvs     | `0x96000`  | 20K    | NVS (used by main_app)                   |
+| `main_app`   | app / ota_0    | `0xa0000`  | 7552K  | Main program (`src/main_app/`)           |
 
 `main_app` is the last partition, so a growing main image can't overwrite
 anything. See [partitions.csv](partitions.csv), the layout for an 8 MB board (Heltec V3).
 [partitions_4mb.csv](partitions_4mb.csv) is the same layout for a 4 MB board
-(NodeMCU-32S); only `main_app` is smaller (2M). See [Boards](#boards).
+(NodeMCU-32S); only `main_app` is smaller (3456K). See [Boards](#boards).
 
 The partition table is at `0xD000` (`CONFIG_PARTITION_TABLE_OFFSET`), not the
 default `0x8000`. The second-stage bootloader starts at `0x0` on ESP32-S3 and at
@@ -140,13 +140,6 @@ through a small HAL on ESP-IDF drivers (`EspIdfHal`).
 - 917.5 MHz, BW 500 kHz, SF7; RadioLib defaults otherwise (CR 4/7, private sync word,
   10 dBm, preamble 8), spelled out in `lora_link.hpp`.
 - One instance only (the DIO1 callback has no argument).
-
-Current test: ota_part sends `PING <n>` every 2 s and waits for `PONG <n>`.
-The pong is sent by the Python script behind the backend board (next section).
-Expected logs:
-
-- ota_part: `TX PING n ok`, `RX "PONG n" rssi=...`, `sent=... pong=... missed=...`
-- Python: `RX "PING n" rssi=...`, `TX PONG n ok`
 
 ### Backend serial bridge and Python host (`server/`)
 

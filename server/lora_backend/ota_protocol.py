@@ -58,7 +58,8 @@ class Status(enum.IntEnum):
     """Status of UPDATE_COMPLETE and UPDATE_COMPLETE_ACK. The list is not final."""
 
     OK = 0
-    FAILED = 1 # TODO: Decide what failed means and what causes thos response
+    FAILED = 1 # This means that the hash check failed, we need to restart the download from
+    # The frontend
     REFUSED_DOWNGRADE = 2  # the version of VERSION_RESP is older than the front unit's
 
 
